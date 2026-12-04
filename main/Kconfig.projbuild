@@ -1,0 +1,70 @@
+menu "Hong Kong Weather Dashboard (ZECTRIX NOTE 4)"
+
+config HKWX_WIFI_SSID
+    string "Default Wi-Fi SSID (2.4 GHz)"
+    default ""
+    help
+        Leave empty to configure Wi-Fi over the device's SoftAP web portal
+        (SSID: ZECTRIX-HK-WX, URL: http://192.168.4.1).
+
+config HKWX_WIFI_PASSWORD
+    string "Default Wi-Fi Password"
+    default ""
+    help
+        Wi-Fi password for the default 2.4 GHz access point.
+
+config HKWX_DEFAULT_DISTRICT
+    int "Default Home District Index (0-17)"
+    range 0 17
+    default 4
+    help
+        Default Hong Kong district shown on Page 1 (本區天氣):
+        0=中西區, 1=灣仔, 2=東區, 3=南區,
+        4=油尖旺 (香港天文台), 5=深水埗, 6=九龍城, 7=黃大仙, 8=觀塘,
+        9=葵青, 10=荃灣, 11=屯門, 12=元朗, 13=北區,
+        14=大埔, 15=沙田, 16=西貢, 17=離島區.
+
+config HKWX_DEFAULT_LANG_EN
+    bool "Default UI and HKO API Language to English"
+    default n
+    help
+        When enabled, defaults the E-Paper UI, Mobile Setup Portal, and HKO
+        Open Data API requests to English (lang=en). When disabled, defaults
+        to Hong Kong Traditional Chinese (lang=tc). Can be switched anytime
+        in the Settings menu or Mobile Setup Portal and is persisted in NVS.
+
+config HKWX_REFRESH_INTERVAL_MIN
+    int "Normal Weather Auto-Refresh Interval (minutes)"
+    range 5 120
+    default 15
+    help
+        How often to fetch fresh weather reports from Hong Kong Observatory
+        during normal weather conditions.
+
+config HKWX_STORM_REFRESH_MIN
+    int "Severe Warning Fast-Refresh Interval (minutes)"
+    range 2 30
+    default 5
+    help
+        Shortened polling interval automatically used when a Tropical Cyclone,
+        Rainstorm, Thunderstorm, Flooding, Landslip, or Localized Heavy Rain
+        warning is in force.
+
+config HKWX_ALERT_AUTO_JUMP
+    bool "Auto-Jump Page on New/Upgraded HKO Warning"
+    default y
+    help
+        Automatically jump to Page 1 (Typhoon signal) or Page 4 (Rainstorm,
+        Thunderstorm, Flooding, Localized Heavy Rain) and pulse the green LED
+        when a new or upgraded HKO severe warning is issued.
+
+config HKWX_AUTO_CYCLE_SEC
+    int "Auto-Cycle Pages Interval (seconds, 0 = disabled)"
+    range 0 600
+    default 0
+    help
+        If non-zero, automatically rotates pages
+        (① 本區天氣 -> ② 九天預報 -> ③ 十八區溫度 -> ④ 大雨及雷暴區域資訊 -> ①)
+        every N seconds when idle.
+
+endmenu

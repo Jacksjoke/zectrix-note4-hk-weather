@@ -1,0 +1,193 @@
+#ifndef HK_WEATHER_MODEL_H_
+#define HK_WEATHER_MODEL_H_
+
+#include <array>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+constexpr int kHkDistrictCount = 18;
+constexpr int kHkForecastDays = 9;
+
+enum class HkLanguage : uint8_t {
+    kTc = 0,  // 繁體中文 (HKO lang=tc)
+    kEn = 1,  // English  (HKO lang=en)
+};
+
+enum class HkPage : uint8_t {
+    kLocalWeather = 0,     // ① 本區天氣
+    kNineDayForecast = 1,  // ② 九天預報
+    kDistrictMap = 2,      // ③ 十八區溫度
+    kHeavyRainThunder = 3, // ④ 大雨及雷暴區域資訊
+    kCount = 4,
+};
+
+inline HkPage NextHkPage(HkPage page) {
+    return static_cast<HkPage>((static_cast<uint8_t>(page) + 1) %
+                               static_cast<uint8_t>(HkPage::kCount));
+}
+
+inline HkPage PrevHkPage(HkPage page) {
+    return static_cast<HkPage>((static_cast<uint8_t>(page) +
+                                static_cast<uint8_t>(HkPage::kCount) - 1) %
+                               static_cast<uint8_t>(HkPage::kCount));
+}
+
+enum class HkRegionGroup : uint8_t {
+    kHongKongIsland = 0,  // 港島
+    kKowloon = 1,         // 九龍
+    kNewTerritories = 2,  // 新界
+    kIslands = 3,         // 離島
+};
+
+enum class HkDistrictId : uint8_t {
+    kCentralWestern = 0,  // 中西區
+    kWanChai = 1,         // 灣仔
+    kEastern = 2,         // 東區
+    kSouthern = 3,        // 南區
+    kYauTsimMong = 4,     // 油尖旺
+    kShamShuiPo = 5,      // 深水埗
+    kKowloonCity = 6,     // 九龍城
+    kWongTaiSin = 7,      // 黃大仙
+    kKwunTong = 8,        // 觀塘
+    kKwaiTsing = 9,       // 葵青
+    kTsuenWan = 10,       // 荃灣
+    kTuenMun = 11,        // 屯門
+    kYuenLong = 12,       // 元朗
+    kNorth = 13,          // 北區
+    kTaiPo = 14,          // 大埔
+    kShaTin = 15,         // 沙田
+    kSaiKung = 16,        // 西貢
+    kIslands = 17,        // 離島區
+};
+
+struct HkDistrictWeather {
+    bool temp_valid = false;
+    int temp_c = 0;
+    std::string temp_station;
+
+    bool rain_valid = false;
+    bool rain_has_min = false;
+    int rain_min_mm = 0;
+    int rain_max_mm = 0;
+    bool rain_maintenance = false;
+
+    bool lightning_occur = false;
+    bool heavy_rain_advisory = false;
+    bool thunder_affected = false;
+    bool flood_affected = false;
+};
+
+struct HkForecastDay {
+    bool valid = false;
+    std::string date_raw;     // "20261204"
+    std::string date_short;   // "12/04"
+    std::string week_full;    // "星期五"
+    std::string week_short;   // "週五"
+    int min_temp = 0;
+    int max_temp = 0;
+    int min_rh = 0;
+    int max_rh = 0;
+    int forecast_icon = 50;
+    std::string psr;          // "低" / "中低" / "中" / "中高" / "高"
+    std::string wind;
+    std::string weather;
+    std::string summary;      // Compact 1-line TC summary for 3x3 card
+};
+
+struct HkWarningItem {
+    std::string key;          // e.g. "WRAIN", "WTS", "WFNTSA", "WTCSGNL"
+    std::string code;         // e.g. "WRAINA", "WRAINR", "WRAINB", "WTS"
+    std::string name;         // e.g. "黃色暴雨警告信號" / "雷暴警告"
+    std::string short_label;  // e.g. "黃雨", "雷暴", "水浸", "三號風球"
+    std::string action_code;  // "ISSUE", "REISSUE", "EXTEND", "CANCEL"
+    std::string update_time;  // "HH:MM"
+    std::vector<std::string> contents;
+};
+
+struct HkSpecialTip {
+    std::string desc;
+    std::string update_time;
+    bool is_heavy_rain_related = false;
+};
+
+struct HkWeatherData {
+    bool has_rhrread = false;
+    bool has_flw = false;
+    bool has_fnd = false;
+
+    // Current report (rhrread)
+    std::string rhrread_update_time;   // "HH:MM"
+    std::string rhrread_update_date;   // "MM/DD"
+    std::string rainfall_window;       // "18:45-19:45"
+    std::string lightning_window;      // "19:00-20:00"
+    int primary_icon = 50;
+    int secondary_icon = 0;
+    bool humidity_valid = false;
+    int humidity_percent = 0;
+    bool uv_valid = false;
+    float uv_value = 0.0f;
+    std::string uv_desc;
+    std::array<HkDistrictWeather, kHkDistrictCount> districts = {};
+    std::vector<std::string> lightning_regions;
+    std::vector<std::string> rhrread_warnings;
+    std::vector<std::string> tc_messages;
+
+    // Local weather forecast (flw)
+    std::string flw_period;
+    std::string flw_general_situation;
+    std::string flw_desc;
+    std::string flw_outlook;
+    std::string flw_tc_info;
+    std::string flw_update_time;
+
+    // 9-day forecast (fnd)
+    std::string fnd_general_situation;
+    std::string fnd_update_time;
+    std::array<HkForecastDay, kHkForecastDays> forecast = {};
+
+    // Warnings & special tips (warnsum + warningInfo + swt)
+    std::vector<HkWarningItem> warnings;
+    std::vector<HkSpecialTip> special_tips;
+
+    // Derived severe-weather flags for Page 1 & Page 4 & adaptive polling
+    uint8_t rainstorm_level = 0;       // 0=無, 1=黃雨, 2=紅雨, 3=黑雨
+    uint8_t typhoon_signal = 0;        // 0=無, 1, 3, 8, 9, 10
+    std::string typhoon_code;          // "TC1", "TC3", "TC8NE", "TC8SE", "TC8NW", "TC8SW", "TC9", "TC10"
+    bool thunderstorm_active = false;
+    bool nt_flood_active = false;
+    bool landslip_active = false;
+    bool local_heavy_rain_active = false;
+    bool any_lightning = false;
+    bool severe_warning_active = false;
+    std::string warning_signature;     // Canonical active warning fingerprint for change detection
+    int peak_rain_district = -1;
+    int peak_rain_mm = 0;
+
+    std::string last_error;
+};
+
+struct HkDeviceStatus {
+    bool wifi_connected = false;
+    int wifi_rssi = 0;
+    std::string wifi_ssid;
+    std::string ip_address;
+
+    bool time_valid = false;
+    std::string clock_hhmm = "--:--";
+    std::string date_label = "--/--";
+
+    bool battery_valid = false;
+    uint8_t battery_percent = 0;
+    uint16_t battery_mv = 0;
+    bool charging = false;
+
+    uint8_t home_district = static_cast<uint8_t>(HkDistrictId::kYauTsimMong);
+    HkLanguage language = HkLanguage::kTc;
+    uint16_t refresh_interval_min = 15;
+    uint16_t auto_cycle_sec = 0;
+    bool alert_auto_jump = true;
+    bool storm_fast_poll_active = false;
+};
+
+#endif  // HK_WEATHER_MODEL_H_

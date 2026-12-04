@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="zh-HK">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <style>
+    /* Offline standalone utility stylesheet (zero external CDN dependencies) */
+    *, *::before, *::after { box-sizing: border-box; }
+    .p-0 { padding: 0; } .m-0 { margin: 0; } .p-2 { padding: 8px; } .p-2\.5 { padding: 10px; } .p-3 { padding: 12px; }
+    .px-2 { padding-left: 8px; padding-right: 8px; } .px-2\.5 { padding-left: 10px; padding-right: 10px; }
+    .py-0\.5 { padding-top: 2px; padding-bottom: 2px; } .py-1 { padding-top: 4px; padding-bottom: 4px; } .py-1\.5 { padding-top: 6px; padding-bottom: 6px; }
+    .pb-1 { padding-bottom: 4px; } .pb-2 { padding-bottom: 8px; } .pt-2 { padding-top: 8px; } .mt-0\.5 { margin-top: 2px; } .mt-1 { margin-top: 4px; } .mt-2 { margin-top: 8px; } .mb-1 { margin-bottom: 4px; } .mb-2 { margin-bottom: 8px; }
+    .block { display: block; } .hidden { display: none; } .flex { display: flex; } .inline-flex { display: inline-flex; } .grid { display: grid; }
+    .flex-col { flex-direction: column; } .flex-wrap { flex-wrap: wrap; } .flex-1 { flex: 1 1 0%; } .shrink-0 { flex-shrink: 0; }
+    .items-center { align-items: center; } .items-start { align-items: flex-start; } .items-stretch { align-items: stretch; }
+    .justify-between { justify-content: space-between; } .justify-center { justify-content: center; }
+    .gap-1 { gap: 4px; } .gap-1\.5 { gap: 6px; } .gap-2 { gap: 8px; } .gap-3 { gap: 12px; }
+    .space-y-1 > * + * { margin-top: 4px; } .space-y-1\.5 > * + * { margin-top: 6px; } .space-y-2 > * + * { margin-top: 8px; } .space-y-2\.5 > * + * { margin-top: 10px; }
+    .w-full { width: 100%; } .min-w-0 { min-width: 0; } .max-w-\[400px\] { max-width: 400px; } .max-w-\[260px\] { max-width: 260px; }
+    .aspect-\[4\/3\] { aspect-ratio: 4 / 3; }
+    .overflow-x-auto { overflow-x: auto; } .whitespace-nowrap { white-space: nowrap; }
+    .rounded { border-radius: 4px; } .rounded-md { border-radius: 6px; } .rounded-lg { border-radius: 8px; } .rounded-xl { border-radius: 12px; }
+    .border { border: 1px solid var(--border); } .border-b { border-bottom: 1px solid var(--card-border); } .border-t { border-top: 1px solid var(--card-border); }
+    .border-\[var\(--card-border\)\] { border-color: var(--card-border); } .border-\[var\(--border\)\] { border-color: var(--border); }
+    .bg-\[var\(--card\)\] { background-color: var(--card); } .bg-\[var\(--primary\)\] { background-color: var(--primary); } .bg-white { background-color: #ffffff; }
+    .text-\[var\(--foreground\)\] { color: var(--foreground); } .text-\[var\(--muted-foreground\)\] { color: var(--muted-foreground); } .text-\[var\(--primary-foreground\)\] { color: var(--primary-foreground); }
+    .text-xs { font-size: 12px; line-height: 16px; } .text-sm { font-size: 14px; line-height: 20px; } .text-\[11px\] { font-size: 11px; line-height: 15px; }
+    .font-mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; } .font-medium { font-weight: 500; } .font-semibold { font-weight: 600; } .font-bold { font-weight: 700; }
+    .leading-snug { line-height: 1.375; } .leading-relaxed { line-height: 1.625; } .text-center { text-align: center; } .text-left { text-align: left; }
+    .shadow-sm { box-shadow: 0 1px 2px rgba(0,0,0,0.06); } .transition-colors, .transition-opacity { transition: all 150ms ease; }
+    button { cursor: pointer; background: var(--card); color: var(--foreground); font-family: inherit; }
+    button:hover { opacity: 0.88; }
+    .grid-cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    @media (min-width: 640px) {
+      .sm\:flex-row { flex-direction: row; } .sm\:flex-col { flex-direction: column; } .sm\:flex-none { flex: none; }
+      .sm\:block { display: block; } .sm\:w-44 { width: 176px; } .sm\:w-48 { width: 192px; } .sm\:grid-cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+  </style>
+  <title>ZECTRIX NOTE 4 — QR Code Wi-Fi Setup Preview</title>
+  <style>
+    :root {
+      --background: #f8fafc; --foreground: #0f172a; --muted-foreground: #475569;
+      --card: #ffffff; --card-border: #cbd5e1; --border: #e2e8f0;
+      --primary: #0f172a; --primary-foreground: #ffffff;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --background: #0b1120; --foreground: #f1f5f9; --muted-foreground: #94a3b8;
+        --card: #1e293b; --card-border: #334155; --border: #334155;
+        --primary: #f8fafc; --primary-foreground: #0f172a;
+      }
+    }
+    html, body { background: var(--background); color: var(--foreground); font-family: -apple-system, BlinkMacSystemFont, "PingFang HK", sans-serif; }
+    body { max-width: 840px; margin: 24px auto !important; padding: 0 16px !important; }
+  </style>
+  <style>
+    .epd-img {
+      image-rendering: pixelated;
+      image-rendering: crisp-edges;
+    }
+  </style>
+</head>
+<body class="text-[var(--foreground)] antialiased p-0 m-0">
+  <div class="py-1.5 space-y-2.5 min-w-0">
+    <!-- Single Compact Tab Switcher -->
+    <div class="flex items-center justify-between gap-2 pb-2 border-b border-[var(--card-border)] overflow-x-auto whitespace-nowrap">
+      <div class="flex items-center gap-1.5 text-xs">
+        <button data-tab="epd" class="tab-btn px-2.5 py-1 rounded-md border border-[var(--card-border)] transition-colors">① 裝置墨水屏 (雙 QR 碼)</button>
+        <button data-tab="web" class="tab-btn px-2.5 py-1 rounded-md border border-[var(--card-border)] transition-colors">② 手機網頁配網介面</button>
+      </div>
+      <span id="metaBadge" class="text-xs font-mono text-[var(--muted-foreground)] shrink-0">ISO/IEC 18004 · ECC-M</span>
+    </div>
+
+    <!-- Tab 1: Actual 400x300 E-Paper Setup Screen -->
+    <div id="pane-epd" class="flex flex-col sm:flex-row items-center gap-3">
+      <div class="w-full max-w-[400px] shrink-0 rounded-xl p-2 bg-[var(--card)] border border-[var(--card-border)] shadow-sm">
+        <img src="data:image/png;base64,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"
+             alt="ZECTRIX NOTE 4 QR Code Setup Screen"
+             class="epd-img w-full aspect-[4/3] block rounded border border-[var(--border)] bg-white" />
+      </div>
+      <div class="flex-1 min-w-0 space-y-2 text-xs">
+        <div class="text-sm font-semibold text-[var(--foreground)]">免手動輸入 · 兩步掃碼配網</div>
+        <ul class="space-y-1.5 text-[var(--muted-foreground)] leading-relaxed">
+          <li><strong class="text-[var(--foreground)]">① 左側 QR 碼：</strong><code class="text-[var(--foreground)]">WIFI:T:nopass;S:ZECTRIX-HK-WX;;</code>，iPhone / Android 相機一掃即跳出加入熱點提示。</li>
+          <li><strong class="text-[var(--foreground)]">② 自動彈出 + 備用 QR 碼：</strong>內建 Captive Portal DNS (<code class="text-[var(--foreground)]">UDP 53</code>) 連上熱點後自動開啟設定頁；若未彈出可掃描右側 <code class="text-[var(--foreground)]">http://192.168.4.1</code>。</li>
+          <li><strong class="text-[var(--foreground)]">實體按鍵提示：</strong>底部清晰標示 <code class="text-[var(--foreground)]">[OK]</code> 返回儀表板與 <code class="text-[var(--foreground)]">[DOWN]</code> 長按 3 秒關機。</li>
+        </ul>
+      </div>
+    </div>
+
+    <!-- Tab 2: Interactive Preview of ESP32 Mobile Captive Portal -->
+    <div id="pane-web" class="hidden grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+      <div class="rounded-xl p-3 bg-[var(--card)] border border-[var(--card-border)] space-y-2">
+        <div class="flex items-center justify-between">
+          <span class="font-semibold text-[var(--foreground)]">① 點選附近 2.4 GHz Wi-Fi</span>
+          <button id="rescanBtn" type="button" class="px-2 py-0.5 rounded border border-[var(--card-border)] hover:border-[var(--primary)]">重新掃描</button>
+        </div>
+        <div id="apList" class="space-y-1"></div>
+        <div class="pt-1 space-y-1.5">
+          <input id="ssidInput" type="text" value="HK-Home-2.4G" placeholder="Wi-Fi 名稱 (SSID)"
+                 class="w-full px-2.5 py-1.5 rounded-md border border-[var(--card-border)] text-[var(--foreground)]" />
+          <div class="flex gap-1.5">
+            <input id="pwInput" type="password" value="myhomewifi88" placeholder="Wi-Fi 密碼"
+                   class="flex-1 min-w-0 px-2.5 py-1.5 rounded-md border border-[var(--card-border)] text-[var(--foreground)]" />
+            <button id="eyeBtn" type="button" class="px-2.5 py-1 rounded-md border border-[var(--card-border)] shrink-0">顯示</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="rounded-xl p-3 bg-[var(--card)] border border-[var(--card-border)] space-y-2 flex flex-col justify-between">
+        <div class="space-y-2">
+          <div class="font-semibold text-[var(--foreground)]">② 香港分區及天文台設定</div>
+          <div>
+            <label class="block text-[var(--muted-foreground)] mb-1">本區分區（① 本區天氣）</label>
+            <select id="distSel" class="w-full px-2 py-1.5 rounded-md border border-[var(--card-border)] bg-[var(--card)] text-[var(--foreground)]">
+              <optgroup label="香港島 (4區)">
+                <option value="中西區">中西區 · 測站：香港公園</option>
+                <option value="灣仔">灣仔 · 測站：跑馬地</option>
+                <option value="東區">東區 · 測站：筲箕灣</option>
+                <option value="南區">南區 · 測站：黃竹坑</option>
+              </optgroup>
+              <optgroup label="九龍 (5區)">
+                <option value="油尖旺" selected>油尖旺 · 測站：香港天文台</option>
+                <option value="深水埗">深水埗 · 測站：深水埗</option>
+                <option value="九龍城">九龍城 · 測站：九龍城</option>
+                <option value="黃大仙">黃大仙 · 測站：黃大仙</option>
+                <option value="觀塘">觀塘 · 測站：觀塘</option>
+              </optgroup>
+              <optgroup label="新界及離島 (9區)">
+                <option value="沙田">沙田 · 測站：沙田</option>
+                <option value="大埔">大埔 · 測站：大埔</option>
+                <option value="西貢">西貢 · 測站：西貢</option>
+                <option value="屯門">屯門 · 測站：屯門</option>
+                <option value="元朗">元朗 · 測站：元朗公園</option>
+                <option value="北區">北區 · 測站：打鼓嶺</option>
+                <option value="離島區">離島區 · 測站：長洲</option>
+              </optgroup>
+            </select>
+          </div>
+          <div>
+            <label class="block text-[var(--muted-foreground)] mb-1">更新間隔（發警報時自動加速至 5 分鐘）</label>
+            <select class="w-full px-2 py-1.5 rounded-md border border-[var(--card-border)] bg-[var(--card)] text-[var(--foreground)]">
+              <option>每 10 分鐘</option>
+              <option selected>每 15 分鐘（建議）</option>
+              <option>每 30 分鐘</option>
+              <option>每 60 分鐘</option>
+            </select>
+          </div>
+        </div>
+        <div class="space-y-1.5 pt-1">
+          <button id="saveDemoBtn" type="button" class="w-full py-2 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-medium">儲存設定並連線</button>
+          <div id="saveFeedback" class="hidden text-center text-[var(--foreground)] font-medium py-1"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const APS = [
+      { ssid: "HK-Home-2.4G", rssi: "▂▄▆█", lock: "加密" },
+      { ssid: "PCCW-Fiber-2G", rssi: "▂▄▆░", lock: "加密" },
+      { ssid: "HKBN-Guest", rssi: "▂▄░░", lock: "開放" }
+    ];
+    const apList = document.getElementById("apList");
+    const ssidInput = document.getElementById("ssidInput");
+    const pwInput = document.getElementById("pwInput");
+
+    function renderAps() {
+      apList.innerHTML = "";
+      APS.forEach((ap) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        const active = ssidInput.value === ap.ssid;
+        btn.className = "w-full flex items-center justify-between px-2.5 py-1.5 rounded-md border text-left transition-colors " +
+          (active ? "border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)]"
+                  : "border-[var(--card-border)] hover:border-[var(--primary)]");
+        btn.innerHTML = `<span>${ap.ssid}</span><span class="font-mono opacity-80">${ap.lock} ${ap.rssi}</span>`;
+        btn.onclick = () => {
+          ssidInput.value = ap.ssid;
+          if (ap.lock === "開放") pwInput.value = "";
+          renderAps();
+        };
+        apList.appendChild(btn);
+      });
+    }
+    renderAps();
+
+    document.getElementById("rescanBtn").onclick = (e) => {
+      e.target.textContent = "已更新";
+      setTimeout(() => (e.target.textContent = "重新掃描"), 800);
+    };
+    document.getElementById("eyeBtn").onclick = (e) => {
+      const show = pwInput.type === "password";
+      pwInput.type = show ? "text" : "password";
+      e.target.textContent = show ? "隱藏" : "顯示";
+    };
+    document.getElementById("saveDemoBtn").onclick = () => {
+      const fb = document.getElementById("saveFeedback");
+      fb.textContent = `✓ 已儲存：${ssidInput.value} · ${document.getElementById("distSel").value}`;
+      fb.classList.remove("hidden");
+    };
+
+    const tabs = document.querySelectorAll(".tab-btn");
+    function setTab(t) {
+      document.getElementById("pane-epd").classList.toggle("hidden", t !== "epd");
+      document.getElementById("pane-web").classList.toggle("hidden", t !== "web");
+      document.getElementById("metaBadge").textContent =
+        t === "epd" ? "ISO/IEC 18004 · ECC-M" : "Captive Portal · /scan";
+      tabs.forEach((b) => {
+        const on = b.dataset.tab === t;
+        b.classList.toggle("bg-[var(--primary)]", on);
+        b.classList.toggle("text-[var(--primary-foreground)]", on);
+        b.classList.toggle("font-medium", on);
+        b.classList.toggle("bg-[var(--card)]", !on);
+      });
+    }
+    tabs.forEach((b) => b.addEventListener("click", () => setTab(b.dataset.tab)));
+    setTab("epd");
+  </script>
+</body>
+</html>

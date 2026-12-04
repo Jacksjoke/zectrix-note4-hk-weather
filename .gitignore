@@ -1,0 +1,22 @@
+# ESP-IDF build outputs & local configuration
+build/
+managed_components/
+sdkconfig
+sdkconfig.old
+
+# Python & tooling caches
+__pycache__/
+*.pyc
+*.pyo
+
+# macOS / IDE metadata
+.DS_Store
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Keep pre-built merged release binary and checksums tracked
+!release/
+!release/*.bin
+!release/SHA256SUMS.txt

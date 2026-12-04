@@ -1,0 +1,100 @@
+# Flashing & First-Boot Setup Guide (ZECTRIX NOTE 4)
+
+> **CRITICAL HARDWARE WARNING (per [ZECTRIX NOTE 4 Development Guide](https://wiki.zectrix.com/en/software/note4-development-guide)):**
+> - This firmware is built **strictly for the monochrome ZECTRIX NOTE 4 Developer Kit (PCB v1.0, ESP32-S3 N16R8, SSD2683 4.2" 400×300 B/W E-Paper)**.
+> - Do **NOT** flash it onto the 4-color **NOTE 4C**.
+> - **Back up your device's original 16 MB factory firmware before flashing** so you can restore it at any time.
+
+---
+
+## 1. Local Pre-Built `.bin` Files & Checksums
+
+Verify integrity anytime from the project root using `shasum -a 256 -c release/SHA256SUMS.txt`.
+
+| File | Flash Offset | Size | SHA-256 |
+| :--- | :--- | ---: | :--- |
+| `release/zectrix-note4-hk-weather-merged.bin` | **`0x0`** | `1,966,784` B (1.88 MiB) | `e74b2898b255537fd81a43b4f44c0e5b790071859a516319113303c84a03a5eb` |
+| `build/zectrix_hk_weather.bin` | `0x10000` | `1,901,248` B (1.81 MiB) | `e7d8a1cd7cee9bcea68b0ddd04acb7a049cfa985ce3bd8a14f2641c099a50fc8` |
+| `build/bootloader/bootloader.bin` | `0x0` | `21,088` B (20.6 KiB) | `b49d05fc950a811c9d8e28ce0d897f316d4e0cff7f025a7e7ef66f983df28b4b` |
+| `build/partition_table/partition-table.bin` | `0x8000` | `3,072` B (3.0 KiB) | `1edad21a69d0791cb6fe8a4f47ea7c64cfd302031f8db2c9f68cdc9568ca124c` |
+
+Flash parameters: `--chip esp32s3 --flash_mode dio --flash_size 16MB --flash_freq 80m`.
+
+---
+
+## 2. Enter USB Download Mode (if needed)
+
+1. Connect ZECTRIX NOTE 4 to your computer with a **data-capable USB-C cable**.
+2. Hold the front circular **OK / BOOT (`GPIO0`)** button.
+3. Press the recessed **RESET** pinhole on the left side once (or switch power on).
+4. Release **OK / BOOT**. The ESP32-S3 USB serial port (`/dev/cu.usbmodem*` on macOS, `/dev/ttyACM0` on Linux, `COMx` on Windows) will appear.
+
+---
+
+## 3. Step 0 — Back Up Original 16 MB Factory Flash (Recommended)
+
+```bash
+esptool.py --chip esp32s3 -p /dev/cu.usbmodemXXXX -b 460800 \
+  read_flash 0x0 0x1000000 zectrix_note4_factory_backup.bin
+```
+
+---
+
+## 4. Flash Firmware
+
+### Option A — Zectrix Browser Firmware Updater (No CLI Tools Needed)
+1. Open [https://zectrix.com/en/firmware-updater.html](https://zectrix.com/en/firmware-updater.html) in Chrome or Edge.
+2. Connect the NOTE 4 in USB download mode.
+3. Select **`release/zectrix-note4-hk-weather-merged.bin`**.
+4. Set flash address to **`0x0`** and click Flash.
+5. Reset the device once flashing reaches 100%.
+
+### Option B — `esptool.py` (Single Merged Binary)
+```bash
+esptool.py --chip esp32s3 -p /dev/cu.usbmodemXXXX -b 460800 \
+  --before default_reset --after hard_reset write_flash \
+  --flash_mode dio --flash_size 16MB --flash_freq 80m \
+  0x0 release/zectrix-note4-hk-weather-merged.bin
+```
+
+### Option C — `esptool.py` (Individual Partitions)
+```bash
+esptool.py --chip esp32s3 -p /dev/cu.usbmodemXXXX -b 460800 \
+  --before default_reset --after hard_reset write_flash \
+  --flash_mode dio --flash_size 16MB --flash_freq 80m \
+  0x0 build/bootloader/bootloader.bin \
+  0x8000 build/partition_table/partition-table.bin \
+  0x10000 build/zectrix_hk_weather.bin
+```
+
+### Option D — Rebuild & Flash via ESP-IDF 5.4+
+```bash
+idf.py set-target esp32s3
+idf.py menuconfig   # Optional: pre-set Wi-Fi & default district
+idf.py build
+idf.py -p /dev/cu.usbmodemXXXX flash monitor
+```
+
+---
+
+## 5. First-Boot Wi-Fi Setup (2-QR Code + Captive Portal)
+
+If no Wi-Fi credentials were compiled in via `menuconfig`, the NOTE 4 automatically opens its 2-step QR setup screen on first boot:
+
+| ![Wi-Fi QR Setup Portal (TC)](previews/wifi_portal.png) | ![Wi-Fi QR Setup Portal (EN)](previews/en_wifi_portal.png) |
+| :---: | :---: |
+
+1. **Scan QR ① (`① 掃碼加入熱點` / `① Scan to Join Wi-Fi`)** with your iPhone or Android camera to join **`ZECTRIX-HK-WX`** (open network) in 1 tap.
+2. Thanks to the built-in **Captive Portal DNS (`UDP 53`)**, the bilingual configuration page opens automatically on most phones. If it does not pop up, **scan QR ② (`② 開啟設定網頁` / `② Open Setup Page`)** or open **`http://192.168.4.1`**.
+3. Switch between **`繁體中文`** and **`EN`** anytime at the top-right of the setup page (or in the Language selector), tap your nearby **2.4 GHz Wi-Fi** from the live scan list, enter your password (with show/hide toggle), choose your Hong Kong district, and tap **儲存設定並連線 / Save Settings & Connect**.
+4. The device saves Wi-Fi, language (`lang=tc` or `lang=en`), and district to NVS, syncs Hong Kong Time (`stdtime.gov.hk` → PCF8563 RTC), fetches live HKO weather data, and renders **① 本區天氣 / ① Local**.
+
+---
+
+## 6. Physical Button Cheat Sheet
+
+| Button | Short Click | Long Press |
+| :--- | :--- | :--- |
+| **DOWN (`GPIO18`)** | Next page (`① → ② → ③ → ④ → ①`) | **Hold 3.0 s:** Safe shutdown (cuts `GPIO17` battery latch) |
+| **UP (`GPIO39`)** | Previous page (`① → ④ → ③ → ② → ①`) | — |
+| **OK (`GPIO0`)** | Page ①: Sync now · Page ②: Grid ↔ Chart · Page ③: Temp ↔ Rain · Page ④: Map ↔ Details | **Hold 1.5 s:** Open Settings Menu (District, **Language TC/EN**, Refresh, Auto-Cycle, Alert Auto-Jump, Sync, Wi-Fi QR Portal) |
