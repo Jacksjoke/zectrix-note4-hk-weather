@@ -7,16 +7,18 @@
 
 ---
 
-## 1. Local Pre-Built `.bin` Files & Checksums
+## 1. Pre-Built `.bin` Files & Checksums
 
-Verify integrity anytime from the project root using `shasum -a 256 -c release/SHA256SUMS.txt`.
+`release/zectrix-note4-hk-weather-merged.bin` is included directly in this repository and in GitHub Release [`v1.0.0`](https://github.com/Jacksjoke/zectrix-note4-hk-weather/releases/tag/v1.0.0). Verify its integrity anytime from the project root using `shasum -a 256 -c release/SHA256SUMS.txt`.
 
-| File | Flash Offset | Size | SHA-256 |
-| :--- | :--- | ---: | :--- |
-| `release/zectrix-note4-hk-weather-merged.bin` | **`0x0`** | `1,966,784` B (1.88 MiB) | `e74b2898b255537fd81a43b4f44c0e5b790071859a516319113303c84a03a5eb` |
-| `build/zectrix_hk_weather.bin` | `0x10000` | `1,901,248` B (1.81 MiB) | `e7d8a1cd7cee9bcea68b0ddd04acb7a049cfa985ce3bd8a14f2641c099a50fc8` |
-| `build/bootloader/bootloader.bin` | `0x0` | `21,088` B (20.6 KiB) | `b49d05fc950a811c9d8e28ce0d897f316d4e0cff7f025a7e7ef66f983df28b4b` |
-| `build/partition_table/partition-table.bin` | `0x8000` | `3,072` B (3.0 KiB) | `1edad21a69d0791cb6fe8a4f47ea7c64cfd302031f8db2c9f68cdc9568ca124c` |
+| File | Source | Flash Offset | Size | SHA-256 |
+| :--- | :--- | :---: | ---: | :--- |
+| `release/zectrix-note4-hk-weather-merged.bin` | Tracked in Git & Release `v1.0.0` | **`0x0`** | `1,966,784` B (1.88 MiB) | `e74b2898b255537fd81a43b4f44c0e5b790071859a516319113303c84a03a5eb` |
+| `build/zectrix_hk_weather.bin` | Generated locally via `idf.py build` | `0x10000` | `1,901,248` B (1.81 MiB) | `e7d8a1cd7cee9bcea68b0ddd04acb7a049cfa985ce3bd8a14f2641c099a50fc8` |
+| `build/bootloader/bootloader.bin` | Generated locally via `idf.py build` | `0x0` | `21,088` B (20.6 KiB) | `b49d05fc950a811c9d8e28ce0d897f316d4e0cff7f025a7e7ef66f983df28b4b` |
+| `build/partition_table/partition-table.bin` | Generated locally via `idf.py build` | `0x8000` | `3,072` B (3.0 KiB) | `1edad21a69d0791cb6fe8a4f47ea7c64cfd302031f8db2c9f68cdc9568ca124c` |
+
+> Note: `build/` is gitignored; run `idf.py build` (Option D) if you need the three individual partition `.bin` files.
 
 Flash parameters: `--chip esp32s3 --flash_mode dio --flash_size 16MB --flash_freq 80m`.
 

@@ -12,11 +12,12 @@ ESP-IDF 5.4+ firmware for the monochrome **ZECTRIX NOTE 4 Developer Kit (PCB v1.
 
 ## Pre-Built Firmware & Local Documentation
 
+- **Latest GitHub Release:** [`v1.0.0`](https://github.com/Jacksjoke/zectrix-note4-hk-weather/releases/tag/v1.0.0) (pre-built `.bin` + `SHA256SUMS.txt` download)
 - **Ready-to-Flash Merged Firmware (`0x0`):** [`release/zectrix-note4-hk-weather-merged.bin`](release/zectrix-note4-hk-weather-merged.bin) (`1,966,784` bytes, verified via [`release/SHA256SUMS.txt`](release/SHA256SUMS.txt))
 - **Architecture & Visual Walkthrough:** [`docs/WALKTHROUGH.md`](docs/WALKTHROUGH.md)
 - **HKO 21 Warning Signals Guide:** [`docs/HKO_WARNING_SIGNALS.md`](docs/HKO_WARNING_SIGNALS.md)
 - **Flashing & First-Boot Setup Guide:** [`docs/FLASHING_GUIDE.md`](docs/FLASHING_GUIDE.md)
-- **Interactive Browser Previews (Standalone HTML):** [`docs/bilingual_demo.html`](docs/bilingual_demo.html) · [`docs/demo_viewer.html`](docs/demo_viewer.html) · [`docs/hko_warnings_demo.html`](docs/hko_warnings_demo.html) · [`docs/setup_page_demo.html`](docs/setup_page_demo.html)
+- **Interactive Browser Previews (Standalone HTML):** [`docs/bilingual_demo.html`](docs/bilingual_demo.html) · [`docs/demo_viewer.html`](docs/demo_viewer.html) · [`docs/hko_warnings_demo.html`](docs/hko_warnings_demo.html) · [`docs/setup_page_demo.html`](docs/setup_page_demo.html) · [`docs/full_polish_showcase.html`](docs/full_polish_showcase.html)
 - **400×300 E-Paper Screenshots (29 TC + EN PNGs):** [`docs/previews/`](docs/previews/)
 
 ---
@@ -74,7 +75,7 @@ ESP-IDF 5.4+ firmware for the monochrome **ZECTRIX NOTE 4 Developer Kit (PCB v1.
 | **DOWN (`GPIO18`)** | Short click | Next page: `① 本區天氣 → ② 九天預報 → ③ 十八區溫度 → ④ 大雨及雷暴區域資訊 → ①` |
 | **UP (`GPIO39`)** | Short click | Previous page: `① → ④ → ③ → ② → ①` |
 | **OK (`GPIO0`)** | Short click | Page ①: Refresh HKO now · Page ②: Grid ↔ Trend Chart · Page ③: Temp ↔ Rainfall · Page ④: Map ↔ Full Details |
-| **OK (`GPIO0`)** | Hold 1.5 s | Open **Settings Menu** (Select Home District, Refresh Interval, Auto-Cycle, Sync Now, Wi-Fi Portal) |
+| **OK (`GPIO0`)** | Hold 1.5 s | Open **Settings Menu** (Home District, **Language TC/EN**, Refresh Interval, Auto-Cycle, Alert Auto-Jump, Sync Now, Wi-Fi QR Portal) |
 | **DOWN (`GPIO18`)** | Hold 3.0 s | Safe shutdown (renders standby screen, powers off EPD rail, cuts `GPIO17` battery latch) |
 
 ---
