@@ -2,10 +2,12 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdio>
 
 #include "driver/gpio.h"
 #include "esp_adc/adc_cali_scheme.h"
 #include "esp_log.h"
+#include "esp_sleep.h"
 #include "esp_timer.h"
 #include "freertos/task.h"
 #include "zectrix_board_config.h"
@@ -89,6 +91,8 @@ esp_err_t ZectrixBoard::InitPowerAndGpio() {
     gpio_config_t outputs = {};
     outputs.pin_bit_mask = (1ULL << ZECTRIX_VBAT_LATCH) |
                            (1ULL << ZECTRIX_AUDIO_POWER) |
+                           (1ULL << ZECTRIX_AUDIO_PA) |
+                           (1ULL << ZECTRIX_NFC_POWER) |
                            (1ULL << ZECTRIX_POWER_LED);
     outputs.mode = GPIO_MODE_OUTPUT;
     outputs.pull_up_en = GPIO_PULLUP_DISABLE;
@@ -101,6 +105,14 @@ esp_err_t ZectrixBoard::InitPowerAndGpio() {
 
     gpio_set_level(ZECTRIX_VBAT_LATCH, 1);
     gpio_hold_en(ZECTRIX_VBAT_LATCH);
+    // Keep unused NFC & speaker amplifier rails strictly powered off to prevent sleep leakage.
+    gpio_hold_dis(ZECTRIX_NFC_POWER);
+    gpio_set_level(ZECTRIX_NFC_POWER, 0);
+    gpio_hold_en(ZECTRIX_NFC_POWER);
+    gpio_hold_dis(ZECTRIX_AUDIO_PA);
+    gpio_set_level(ZECTRIX_AUDIO_PA, 0);
+    gpio_hold_en(ZECTRIX_AUDIO_PA);
+
     SetPeripheralPower(true);
     SetPowerLed(false);
 
@@ -261,6 +273,93 @@ void ZectrixBoard::ButtonTask() {
 bool ZectrixBoard::WaitButton(ZectrixButtonEvent* event, TickType_t timeout) {
     return event != nullptr && button_queue_ != nullptr &&
            xQueueReceive(button_queue_, event, timeout) == pdTRUE;
+}
+
+bool ZectrixBoard::LightSleepWaitButton(ZectrixButtonEvent* event, int64_t timeout_us) {
+    if (!event || !button_queue_) return false;
+    if (xQueueReceive(button_queue_, event, 0) == pdTRUE) {
+        return true;
+    }
+
+    auto any_button_low = []() -> bool {
+        return gpio_get_level(ZECTRIX_BUTTON_OK) == 0 ||
+               gpio_get_level(ZECTRIX_BUTTON_DOWN) == 0 ||
+               gpio_get_level(ZECTRIX_BUTTON_UP) == 0;
+    };
+
+    if (timeout_us < 200000 || any_button_low()) {
+        const TickType_t ticks =
+            timeout_us <= 0 ? 0 : pdMS_TO_TICKS(static_cast<uint32_t>(timeout_us / 1000));
+        return WaitButton(event, ticks);
+    }
+
+    // Power off peripheral/audio rail while sleeping; BoardI2cForcePowerOn re-enables for RTC.
+    SetPeripheralPower(false);
+    std::fflush(stdout);
+
+    // Enable hardware LOW-level wakeup on all 3 active-low buttons (OK=0, DOWN=18, UP=39).
+    gpio_wakeup_enable(ZECTRIX_BUTTON_OK, GPIO_INTR_LOW_LEVEL);
+    gpio_wakeup_enable(ZECTRIX_BUTTON_DOWN, GPIO_INTR_LOW_LEVEL);
+    gpio_wakeup_enable(ZECTRIX_BUTTON_UP, GPIO_INTR_LOW_LEVEL);
+    esp_sleep_enable_gpio_wakeup();
+    esp_sleep_enable_timer_wakeup(static_cast<uint64_t>(timeout_us));
+
+    const esp_err_t sleep_err = esp_light_sleep_start();
+
+    const esp_sleep_wakeup_cause_t cause = esp_sleep_get_wakeup_cause();
+    // Sample buttons immediately upon wake before disabling wakeup triggers
+    bool has_wake_btn = false;
+    ZectrixButton wake_btn = ZectrixButton::kDown;
+    if (gpio_get_level(ZECTRIX_BUTTON_DOWN) == 0) {
+        has_wake_btn = true;
+        wake_btn = ZectrixButton::kDown;
+    } else if (gpio_get_level(ZECTRIX_BUTTON_UP) == 0) {
+        has_wake_btn = true;
+        wake_btn = ZectrixButton::kUp;
+    } else if (gpio_get_level(ZECTRIX_BUTTON_OK) == 0) {
+        has_wake_btn = true;
+        wake_btn = ZectrixButton::kOk;
+    }
+
+    gpio_wakeup_disable(ZECTRIX_BUTTON_OK);
+    gpio_wakeup_disable(ZECTRIX_BUTTON_DOWN);
+    gpio_wakeup_disable(ZECTRIX_BUTTON_UP);
+    esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
+
+    if (sleep_err != ESP_OK) {
+        ESP_LOGW(kTag, "Light sleep skipped (%s), falling back to active wait",
+                 esp_err_to_name(sleep_err));
+        const TickType_t ticks =
+            pdMS_TO_TICKS(static_cast<uint32_t>(std::min<int64_t>(timeout_us / 1000, 1000)));
+        return WaitButton(event, ticks);
+    }
+
+    if (cause == ESP_SLEEP_WAKEUP_GPIO || has_wake_btn) {
+        // Stay awake while the user holds the button (supports 1.5s OK Settings & 3s DOWN Off)
+        // plus a brief release-debounce window so ButtonTask emits clean click/long-press events.
+        const int64_t wake_us = esp_timer_get_time();
+        while (true) {
+            if (WaitButton(event, pdMS_TO_TICKS(25))) {
+                return true;
+            }
+            const bool still_low = any_button_low();
+            const int64_t elapsed_ms = (esp_timer_get_time() - wake_us) / 1000;
+            if (!still_low && elapsed_ms >= 160) {
+                // Synthesize a click if a sub-40ms tap woke the chip before ButtonTask debounced it.
+                if (has_wake_btn) {
+                    event->button = wake_btn;
+                    event->action = ZectrixButtonAction::kClick;
+                    return true;
+                }
+                return false;
+            }
+            if (elapsed_ms >= 3800) {
+                return false;
+            }
+        }
+    }
+
+    return WaitButton(event, 0);
 }
 
 void ZectrixBoard::DrainButtons() {

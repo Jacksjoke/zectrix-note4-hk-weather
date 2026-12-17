@@ -248,38 +248,40 @@ void HkDashboardUi::DrawBottomNav(HkCanvas& c, HkPage active,
                                   const char* ok_hint, HkLanguage lang) const {
     c.HLine(0, kFooterY, HkCanvas::kWidth, true);
 
-    static constexpr const char* kTabsTc[4] = {
+    static constexpr const char* kTabsTc[5] = {
         "①本區",
         "②九天",
-        "③十八區溫度",
+        "③十八區",
         "④大雨雷暴",
+        "⑤日出落",
     };
-    static constexpr const char* kTabsEn[4] = {
+    static constexpr const char* kTabsEn[5] = {
         "①Local",
         "②9-Day",
-        "③18-Dist",
+        "③18Dist",
         "④Storm",
+        "⑤Sun",
     };
     const char* const* tabs = (lang == HkLanguage::kEn) ? kTabsEn : kTabsTc;
 
     int x = 4;
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < 5; ++i) {
         const bool is_active = (static_cast<int>(active) == i);
         const int tw = c.MeasureText(fonts_.f12, tabs[i]);
-        const int pill_w = tw + 10;
+        const int pill_w = tw + 6;
         if (is_active) {
             c.FillRoundRect(x, kFooterY + 2, pill_w, 15, 3, true);
-            c.DrawText(fonts_.f12, x + 5, kFooterY + 3, tabs[i], false);
+            c.DrawText(fonts_.f12, x + 3, kFooterY + 3, tabs[i], false);
         } else {
-            c.DrawText(fonts_.f12, x + 5, kFooterY + 3, tabs[i], true);
+            c.DrawText(fonts_.f12, x + 3, kFooterY + 3, tabs[i], true);
         }
         x += pill_w + 1;
-        if (i < 3) {
+        if (i < 4) {
             // Crisp compact vector chevron connector (›)
             const int cy = kFooterY + 9;
-            c.Line(x + 1, cy - 3, x + 4, cy, true);
-            c.Line(x + 4, cy, x + 1, cy + 3, true);
-            x += 7;
+            c.Line(x, cy - 3, x + 3, cy, true);
+            c.Line(x + 3, cy, x, cy + 3, true);
+            x += 5;
         }
     }
 
@@ -344,6 +346,9 @@ void HkDashboardUi::RenderPage(HkCanvas& c, const HkWeatherData& wx,
             break;
         case HkPage::kHeavyRainThunder:
             RenderPage4HeavyRainThunder(c, wx, dev, ui.storm_detail_mode);
+            break;
+        case HkPage::kSunTimes:
+            RenderPage5SunTimes(c, wx, dev, ui.sun_tomorrow_mode);
             break;
         default:
             RenderPage1Local(c, wx, dev);
@@ -1641,6 +1646,383 @@ void HkDashboardUi::RenderPage4HeavyRainThunder(HkCanvas& c,
 }
 
 // ============================================================================
+// Page ⑤: 日出日落 (One-Day Sunrise, Solar Noon & Sunset Dashboard)
+// ============================================================================
+void HkDashboardUi::RenderPage5SunTimes(HkCanvas& c, const HkWeatherData& wx,
+                                        const HkDeviceStatus& dev,
+                                        bool tomorrow_mode) const {
+    const HkLanguage lang = dev.language;
+    const bool en = (lang == HkLanguage::kEn);
+
+    // Resolve target day (Today or Tomorrow), falling back to offline RTC NOAA calc
+    HkSunDay day = tomorrow_mode ? wx.sun_tomorrow : wx.sun_today;
+    HkSunDay next_day = wx.sun_tomorrow;
+    if (!day.valid && dev.year >= 2000 && dev.month >= 1 && dev.day >= 1) {
+        int ty = dev.year, tm = dev.month, td = dev.day;
+        if (tomorrow_mode) {
+            hk_weather::OffsetCalendarDate(dev.year, dev.month, dev.day, 1, &ty, &tm, &td);
+        }
+        hk_weather::ComputeHkSunDay(ty, tm, td, &day);
+        int ny = 0, nm = 0, nd = 0;
+        hk_weather::OffsetCalendarDate(dev.year, dev.month, dev.day, 1, &ny, &nm, &nd);
+        hk_weather::ComputeHkSunDay(ny, nm, nd, &next_day);
+    }
+    if (!next_day.valid && day.valid && day.year >= 2000) {
+        int ny = 0, nm = 0, nd = 0;
+        hk_weather::OffsetCalendarDate(day.year, day.month, day.day, 1, &ny, &nm, &nd);
+        hk_weather::ComputeHkSunDay(ny, nm, nd, &next_day);
+    }
+
+    std::string title;
+    if (en) {
+        title = tomorrow_mode ? "⑤ Sun · Tomorrow" : "⑤ Sunrise & Sunset";
+        if (day.valid && !day.date_short.empty()) {
+            title += " ";
+            title += day.date_short;
+        }
+    } else {
+        title = tomorrow_mode ? "⑤ 日出日落 · 明日" : "⑤ 日出日落";
+        if (day.valid && !day.date_short.empty()) {
+            title += " ";
+            title += day.date_short;
+        }
+    }
+    DrawHeader(c, title.c_str(), dev, wx.rhrread_update_time, &wx);
+
+    if (!day.valid) {
+        c.RoundRect(24, 92, 352, 108, 6, true);
+        c.DrawTextCentered(fonts_.f16, 200, 122,
+                           en ? "Waiting for Date & HKO Sun Data" : "等待日期及天文台日出日落資料",
+                           true);
+        c.DrawTextCentered(fonts_.f12, 200, 152,
+                           en ? "Connect Wi-Fi or sync RTC to display daily sun path"
+                              : "連線 Wi-Fi 或同步時間後即顯示當日日出日落曲線",
+                           true);
+        DrawBottomNav(c, HkPage::kSunTimes, en ? "+1d" : "明日", lang);
+        return;
+    }
+
+    const int now_min =
+        (dev.time_valid && !dev.clock_hhmm.empty() && dev.clock_hhmm != "--:--")
+            ? hk_weather::ParseHHMMMinutes(dev.clock_hhmm)
+            : hk_weather::ParseHHMMMinutes(wx.rhrread_update_time);
+    const bool show_live_now = (!tomorrow_mode && now_min >= 0);
+    const bool is_daytime =
+        show_live_now && (now_min >= day.sunrise_min && now_min <= day.sunset_min);
+
+    auto format_dur = [&](int mins) -> std::string {
+        const int clamped = std::max(0, mins);
+        const int h = clamped / 60;
+        const int m = clamped % 60;
+        char buf[32];
+        if (en) {
+            std::snprintf(buf, sizeof(buf), "%dh %02dm", h, m);
+        } else {
+            std::snprintf(buf, sizeof(buf), "%d小時%02d分", h, m);
+        }
+        return buf;
+    };
+
+    // --- 1. Hero 24-Hour Solar Path Card (y = 28..166, h = 138) ---
+    c.RoundRect(6, 28, 388, 138, 5, true);
+
+    // Top phase status pill + live countdown + source badge
+    std::string pill_txt;
+    std::string status_txt;
+    bool pill_solid = false;
+
+    if (tomorrow_mode) {
+        pill_txt = en ? "TOMORROW" : "明日預覽";
+        const int delta_min = wx.sun_today.valid
+                                  ? (day.daylight_min - wx.sun_today.daylight_min)
+                                  : day.daylight_delta_min;
+        char buf[48];
+        if (delta_min == 0) {
+            status_txt = en ? "Same daylight as today" : "白晝時長與今日相若";
+        } else if (en) {
+            std::snprintf(buf, sizeof(buf), "Daylight %+d min vs today", delta_min);
+            status_txt = buf;
+        } else {
+            std::snprintf(buf, sizeof(buf), "白晝較今日 %+d 分鐘", delta_min);
+            status_txt = buf;
+        }
+    } else if (is_daytime) {
+        pill_solid = true;
+        pill_txt = en ? "DAYLIGHT" : "白晝中";
+        const int rem = day.sunset_min - now_min;
+        const int pct = day.daylight_min > 0
+                            ? std::clamp(((now_min - day.sunrise_min) * 100) / day.daylight_min,
+                                         0, 100)
+                            : 50;
+        char buf[64];
+        if (en) {
+            std::snprintf(buf, sizeof(buf), "Sunset in %s (%d%%)",
+                          format_dur(rem).c_str(), pct);
+        } else {
+            std::snprintf(buf, sizeof(buf), "距日落 %s (%d%%)",
+                          format_dur(rem).c_str(), pct);
+        }
+        status_txt = buf;
+    } else if (show_live_now && now_min < day.sunrise_min) {
+        pill_txt = en ? "PRE-DAWN" : "日出前";
+        const int rem = day.sunrise_min - now_min;
+        status_txt = (en ? "Sunrise in " : "距日出 ") + format_dur(rem);
+    } else if (show_live_now) {
+        pill_txt = en ? "NIGHT" : "已日落";
+        if (next_day.valid && !next_day.sunrise_hhmm.empty()) {
+            status_txt = (en ? "Next sunrise " : "明日日出 ") + next_day.sunrise_hhmm;
+        } else {
+            status_txt = en ? "Below horizon" : "太陽已落於地平線下";
+        }
+    } else {
+        pill_txt = en ? "DAILY SUN" : "全日太陽";
+        status_txt = (en ? "Daylight " : "全日日照 ") + format_dur(day.daylight_min);
+    }
+
+    const int pw = c.MeasureText(fonts_.f12, pill_txt.c_str()) + 10;
+    if (pill_solid) {
+        c.FillRoundRect(12, 32, pw, 15, 3, true);
+        c.DrawText(fonts_.f12, 17, 33, pill_txt.c_str(), false);
+    } else {
+        c.RoundRect(12, 32, pw, 15, 3, true);
+        c.DrawText(fonts_.f12, 17, 33, pill_txt.c_str(), true);
+    }
+
+    const char* src_txt = day.from_hko_api
+                              ? (en ? "HKO SRS" : "香港天文台")
+                              : (en ? "HK Astron." : "香港天文推算");
+    const int src_w = c.MeasureText(fonts_.f12, src_txt);
+    c.DrawTextRight(fonts_.f12, 388, 33, src_txt, true);
+
+    const int status_x = 12 + pw + 6;
+    const int status_max_w = std::max(60, 384 - src_w - status_x);
+    c.DrawTextTruncated(fonts_.f12, status_x, 33, status_max_w, status_txt.c_str(), true);
+
+    // Solar 24-hour trajectory plot geometry
+    constexpr int kPlotX = 18;
+    constexpr int kPlotW = 364;
+    constexpr int kPlotTop = 53;
+    constexpr int kHorizonY = 116;
+    constexpr int kPlotBot = 148;
+    constexpr int kDayAmp = 44;    // Peak height above horizon (apex y = 72)
+    constexpr int kNightAmp = 24;  // Trough depth below horizon (trough y = 140)
+    constexpr double kHalfPi = 1.5707963267948966;
+
+    auto min_to_x = [&](int m) -> int {
+        return kPlotX + (std::clamp(m, 0, 1440) * kPlotW + 720) / 1440;
+    };
+
+    const int rise_m = std::clamp(day.sunrise_min, 180, 660);
+    const int set_m = std::clamp(day.sunset_min, rise_m + 60, 1320);
+    const int noon_m = std::clamp(day.transit_min, rise_m + 30, set_m - 30);
+    const int half_am = std::max(1, noon_m - rise_m);
+    const int half_pm = std::max(1, set_m - noon_m);
+    const int night_m = std::max(1, 1440 - (set_m - rise_m));
+
+    auto sun_y_at_min = [&](double t_min) -> int {
+        if (t_min >= static_cast<double>(rise_m) && t_min <= static_cast<double>(set_m)) {
+            const double u = (t_min <= static_cast<double>(noon_m))
+                                 ? (static_cast<double>(noon_m) - t_min) / static_cast<double>(half_am)
+                                 : (t_min - static_cast<double>(noon_m)) / static_cast<double>(half_pm);
+            const double elev = std::cos(std::clamp(u, 0.0, 1.0) * kHalfPi);
+            return kHorizonY - static_cast<int>(std::lround(elev * static_cast<double>(kDayAmp)));
+        }
+        // Continuous night arch dipping smoothly to solar midnight below horizon
+        double dist_from_edge = 0.0;
+        if (t_min < static_cast<double>(rise_m)) {
+            dist_from_edge = static_cast<double>(rise_m) - t_min;
+        } else {
+            dist_from_edge = t_min - static_cast<double>(set_m);
+        }
+        const double half_night = 0.5 * static_cast<double>(night_m);
+        const double u = std::clamp(dist_from_edge / std::max(1.0, half_night), 0.0, 1.0);
+        const double dip = std::sin(u * kHalfPi);
+        return kHorizonY + static_cast<int>(std::lround(dip * static_cast<double>(kNightAmp)));
+    };
+
+    // Subtle below-horizon night zone shading
+    c.FillDitherRect(kPlotX, kHorizonY + 1, kPlotW, kPlotBot - kHorizonY, HkDitherMode::kSparse12);
+
+    // Subtle vertical time guide gridlines at 06:00, 12:00, 18:00
+    for (int h = 6; h <= 18; h += 6) {
+        const int gx = min_to_x(h * 60);
+        c.DashedVLine(gx, kPlotTop + 4, kPlotBot - kPlotTop - 4, 2, 3, true);
+    }
+
+    const int x_dawn = min_to_x(day.dawn_min);
+    const int x_rise = min_to_x(rise_m);
+    const int x_noon = min_to_x(noon_m);
+    const int x_set = min_to_x(set_m);
+    const int x_dusk = min_to_x(day.dusk_min);
+
+    // Compute exact curve y for every horizontal pixel column [0..kPlotW] on heap
+    std::vector<int> curve_y(kPlotW + 1, kHorizonY);
+    for (int dx = 0; dx <= kPlotW; ++dx) {
+        const double t_min = (static_cast<double>(dx) * 1440.0) / static_cast<double>(kPlotW);
+        curve_y[dx] = sun_y_at_min(t_min);
+    }
+
+    // Airy diagonal-hatched shading under daylight dome:
+    // Today mode: hatches elapsed daylight (sunrise -> now, or full dome after sunset)
+    // Tomorrow mode: hatches full daylight dome
+    int shade_end_x = x_set;
+    if (show_live_now) {
+        if (now_min < rise_m) {
+            shade_end_x = x_rise;
+        } else if (now_min < set_m) {
+            shade_end_x = min_to_x(now_min);
+        } else {
+            shade_end_x = x_set;
+        }
+    }
+    for (int px = x_rise; px <= shade_end_x; ++px) {
+        const int cy = curve_y[px - kPlotX];
+        if (cy < kHorizonY) {
+            for (int py = cy + 1; py < kHorizonY; ++py) {
+                if (((px + py) % 6) == 0) {
+                    c.Pixel(px, py, true);
+                }
+            }
+        }
+    }
+
+    // Crisp horizon line + tiny civil twilight ticks at dawn & dusk
+    c.HLine(kPlotX, kHorizonY, kPlotW + 1, true);
+    if (x_dawn > kPlotX && x_dawn < x_rise) {
+        c.VLine(x_dawn, kHorizonY - 2, 5, true);
+    }
+    if (x_dusk > x_set && x_dusk < kPlotX + kPlotW) {
+        c.VLine(x_dusk, kHorizonY - 2, 5, true);
+    }
+
+    // Draw 24-hour sun trajectory curve:
+    // Bold 2px solid arc above horizon, crisp dashed 1px curve below horizon
+    for (int dx = 0; dx < kPlotW; ++dx) {
+        const int x0 = kPlotX + dx;
+        const int x1 = x0 + 1;
+        const int y0 = curve_y[dx];
+        const int y1 = curve_y[dx + 1];
+        if (y0 <= kHorizonY && y1 <= kHorizonY) {
+            c.Line(x0, y0, x1, y1, true);
+            c.Line(x0, y0 + 1, x1, y1 + 1, true);
+        } else if ((dx % 4) < 2) {
+            c.Line(x0, y0, x1, y1, true);
+        }
+    }
+
+    // Solar Noon apex marker + peak elevation callout cleanly above curve
+    const int y_apex = curve_y[x_noon - kPlotX];
+    c.FillCircle(x_noon, y_apex, 3, false);
+    c.FillCircle(x_noon, y_apex, 2, true);
+    char noon_lbl[32];
+    if (en) {
+        std::snprintf(noon_lbl, sizeof(noon_lbl), "Noon %s · %d°",
+                      day.transit_hhmm.c_str(),
+                      static_cast<int>(std::lround(day.max_altitude_deg)));
+    } else {
+        std::snprintf(noon_lbl, sizeof(noon_lbl), "中天 %s · %d°",
+                      day.transit_hhmm.c_str(),
+                      static_cast<int>(std::lround(day.max_altitude_deg)));
+    }
+    const int nw = c.MeasureText(fonts_.f12, noon_lbl);
+    const int nx = std::clamp(x_noon - nw / 2, kPlotX + 2, kPlotX + kPlotW - nw - 2);
+    c.FillRect(nx - 2, y_apex - 17, nw + 4, 13, false);
+    c.DrawText(fonts_.f12, nx, y_apex - 17, noon_lbl, true);
+
+    // Sunrise & Sunset horizon crossing markers + compact sky callouts
+    c.FillCircle(x_rise, kHorizonY, 4, false);
+    c.FillCircle(x_rise, kHorizonY, 3, true);
+    c.FillCircle(x_set, kHorizonY, 4, false);
+    c.FillCircle(x_set, kHorizonY, 3, true);
+
+    const std::string rise_tag = "↑" + day.sunrise_hhmm;
+    const int rtw = c.MeasureText(fonts_.f12, rise_tag.c_str());
+    const int rtx = std::max(kPlotX + 2, x_rise - rtw - 6);
+    c.FillRect(rtx - 2, kHorizonY - 16, rtw + 4, 13, false);
+    c.DrawText(fonts_.f12, rtx, kHorizonY - 16, rise_tag.c_str(), true);
+
+    const std::string set_tag = "↓" + day.sunset_hhmm;
+    const int stw = c.MeasureText(fonts_.f12, set_tag.c_str());
+    const int stx = std::min(kPlotX + kPlotW - stw - 2, x_set + 6);
+    c.FillRect(stx - 2, kHorizonY - 16, stw + 4, 13, false);
+    c.DrawText(fonts_.f12, stx, kHorizonY - 16, set_tag.c_str(), true);
+
+    // Live current-time solar/lunar marker + drop hairline to horizon
+    if (show_live_now) {
+        const int x_now = min_to_x(now_min);
+        const int y_now = curve_y[x_now - kPlotX];
+        if (y_now < kHorizonY) {
+            c.DashedVLine(x_now, y_now + 6, kHorizonY - y_now - 6, 2, 2, true);
+        } else if (y_now > kHorizonY) {
+            c.DashedVLine(x_now, kHorizonY + 1, y_now - kHorizonY - 5, 2, 2, true);
+        }
+        hk_icons::DrawSolarMarker(c, x_now, y_now, is_daytime);
+        // Tiny pointer tick on horizon showing live time along 24h bar
+        c.FillRect(x_now - 1, kHorizonY - 1, 3, 3, true);
+    }
+
+    // 24-hour axis ticks & time labels (00:00 .. 24:00)
+    static constexpr const char* kAxisLabels[5] = {"00:00", "06:00", "12:00", "18:00", "24:00"};
+    for (int i = 0; i < 5; ++i) {
+        const int ax = kPlotX + (i * kPlotW) / 4;
+        c.VLine(ax, kPlotBot - 2, 3, true);
+        if (i == 0) {
+            c.DrawText(fonts_.f12, ax, kPlotBot + 2, kAxisLabels[i], true);
+        } else if (i == 4) {
+            c.DrawTextRight(fonts_.f12, ax, kPlotBot + 2, kAxisLabels[i], true);
+        } else {
+            c.DrawTextCentered(fonts_.f12, ax, kPlotBot + 2, kAxisLabels[i], true);
+        }
+    }
+
+    // --- 2. Two Side-by-Side Hero Cards: SUNRISE & SUNSET (y = 171..239, h = 68) ---
+    // Left Card: SUNRISE
+    c.RoundRect(6, 171, 191, 68, 5, true);
+    hk_icons::DrawSunHorizonIcon(c, 13, 174, true, true);
+    c.DrawText(fonts_.f16, 40, 175, en ? "Sunrise" : "日出", true);
+    const std::string dawn_str = (en ? "Dawn " : "晨光 ") + day.dawn_hhmm;
+    c.DrawTextRight(fonts_.f12, 190, 178, dawn_str.c_str(), true);
+    c.DashedHLine(14, 195, 175, 2, 2, true);
+    c.DrawTextCentered(fonts_.num42, 101, 192, day.sunrise_hhmm.c_str(), true);
+
+    // Right Card: SUNSET
+    c.RoundRect(203, 171, 191, 68, 5, true);
+    hk_icons::DrawSunHorizonIcon(c, 210, 174, false, true);
+    c.DrawText(fonts_.f16, 237, 175, en ? "Sunset" : "日落", true);
+    const std::string dusk_str = (en ? "Dusk " : "昏影 ") + day.dusk_hhmm;
+    c.DrawTextRight(fonts_.f12, 387, 178, dusk_str.c_str(), true);
+    c.DashedHLine(211, 195, 175, 2, 2, true);
+    c.DrawTextCentered(fonts_.num42, 298, 192, day.sunset_hhmm.c_str(), true);
+
+    // --- 3. Bottom 3-Column Telemetry Bar (y = 244..277, h = 33) ---
+    c.RoundRect(6, 244, 388, 33, 4, true);
+    c.VLine(135, 248, 25, true);
+    c.VLine(265, 248, 25, true);
+
+    // Col 1: Daylight Duration
+    c.DrawTextCentered(fonts_.f12, 70, 246, en ? "Daylight" : "白晝時長", true);
+    c.DrawTextCentered(fonts_.f14, 70, 259, format_dur(day.daylight_min).c_str(), true);
+
+    // Col 2: Solar Noon & Max Altitude
+    c.DrawTextCentered(fonts_.f12, 200, 246, en ? "Solar Noon" : "正午中天", true);
+    char transit_val[32];
+    std::snprintf(transit_val, sizeof(transit_val), "%s · %d°",
+                  day.transit_hhmm.c_str(),
+                  static_cast<int>(std::lround(day.max_altitude_deg)));
+    c.DrawTextCentered(fonts_.f14, 200, 259, transit_val, true);
+
+    // Col 3: Night Duration
+    const int night_dur = std::max(0, 1440 - day.daylight_min);
+    c.DrawTextCentered(fonts_.f12, 330, 246, en ? "Night" : "黑夜時長", true);
+    c.DrawTextCentered(fonts_.f14, 330, 259, format_dur(night_dur).c_str(), true);
+
+    DrawBottomNav(c, HkPage::kSunTimes,
+                  en ? (tomorrow_mode ? "Today" : "+1d")
+                     : (tomorrow_mode ? "今日" : "明日"),
+                  lang);
+}
+
+// ============================================================================
 // Utility Screens: Splash, Settings, District Picker, Wi-Fi Portal, Shutdown
 // ============================================================================
 void HkDashboardUi::RenderSplash(HkCanvas& c, const char* status_line,
@@ -1657,8 +2039,8 @@ void HkDashboardUi::RenderSplash(HkCanvas& c, const char* status_line,
     c.HLine(72, 158, 256, true);
     c.DrawTextCentered(
         fonts_.f12, 200, 168,
-        en ? "①Local → ②9-Day → ③18-Dist Temp → ④Heavy Rain & Storm"
-           : "①本區天氣 → ②九天預報 → ③十八區溫度 → ④大雨及雷暴區域資訊",
+        en ? "①Local → ②9-Day → ③18-Dist → ④Storm → ⑤Sun"
+           : "①本區 → ②九天 → ③十八區溫度 → ④大雨雷暴 → ⑤日出日落",
         true);
 
     if (status_line && status_line[0] != '\0') {
@@ -1686,8 +2068,13 @@ void HkDashboardUi::RenderSettingsMenu(HkCanvas& c, const HkDeviceStatus& dev,
     std::snprintf(val_ref, sizeof(val_ref), en ? "%u min" : "%u 分鐘",
                   static_cast<unsigned>(dev.refresh_interval_min));
     if (dev.auto_cycle_sec > 0) {
-        std::snprintf(val_cyc, sizeof(val_cyc), en ? "Every %us" : "每 %u 秒",
-                      static_cast<unsigned>(dev.auto_cycle_sec));
+        if (dev.auto_cycle_sec >= 120 && (dev.auto_cycle_sec % 60) == 0) {
+            std::snprintf(val_cyc, sizeof(val_cyc), en ? "Every %um" : "每 %u 分鐘",
+                          static_cast<unsigned>(dev.auto_cycle_sec / 60));
+        } else {
+            std::snprintf(val_cyc, sizeof(val_cyc), en ? "Every %us" : "每 %u 秒",
+                          static_cast<unsigned>(dev.auto_cycle_sec));
+        }
     } else {
         std::snprintf(val_cyc, sizeof(val_cyc), en ? "Off" : "關閉");
     }
@@ -1696,7 +2083,7 @@ void HkDashboardUi::RenderSettingsMenu(HkCanvas& c, const HkDeviceStatus& dev,
         "選擇本區分區（香港十八區）",
         "顯示語言 / Language",
         "自動更新間隔（警報自動5分）",
-        "自動輪播四個天氣頁面",
+        "無人操作自動輪播五頁",
         "天文台警報自動跳轉頁面",
         "立即同步香港天文台資料",
         "啟動 Wi-Fi QR 配網熱點",
@@ -1705,7 +2092,7 @@ void HkDashboardUi::RenderSettingsMenu(HkCanvas& c, const HkDeviceStatus& dev,
         "Home District (18 HK Districts)",
         "Language / 顯示語言",
         "Auto-Refresh (5m on Alert)",
-        "Auto-Cycle 4 Weather Pages",
+        "Idle Auto-Switch 5 Pages",
         "HKO Alert Auto-Jump Page",
         "Sync HKO Weather Now",
         "Launch Wi-Fi QR Setup AP",

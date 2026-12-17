@@ -43,6 +43,10 @@ public:
 
     esp_err_t Init();
     bool WaitButton(ZectrixButtonEvent* event, TickType_t timeout);
+    // Low-power wait: enters ESP32-S3 Light Sleep with hardware GPIO wakeup on
+    // UP (GPIO39), DOWN (GPIO18), and OK (GPIO0) plus timer wakeup for timeout_us.
+    // Falls back to active WaitButton if timeout_us < 200ms or a button is held.
+    bool LightSleepWaitButton(ZectrixButtonEvent* event, int64_t timeout_us);
     void DrainButtons();
 
     RtcPcf8563* rtc() const { return rtc_.get(); }

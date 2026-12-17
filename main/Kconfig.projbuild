@@ -59,12 +59,12 @@ config HKWX_ALERT_AUTO_JUMP
         when a new or upgraded HKO severe warning is issued.
 
 config HKWX_AUTO_CYCLE_SEC
-    int "Auto-Cycle Pages Interval (seconds, 0 = disabled)"
+    int "Idle Auto-Switch Pages Interval (seconds, 0 = disabled)"
     range 0 600
-    default 0
+    default 60
     help
-        If non-zero, automatically rotates pages
-        (① 本區天氣 -> ② 九天預報 -> ③ 十八區溫度 -> ④ 大雨及雷暴區域資訊 -> ①)
-        every N seconds when idle.
+        If non-zero, automatically rotates all 5 pages
+        (① 本區天氣 -> ② 九天預報 -> ③ 十八區溫度 -> ④ 大雨及雷暴區域資訊 -> ⑤ 日出日落 -> ①)
+        every N seconds when there is no manual button control.
 
 endmenu

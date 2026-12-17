@@ -28,6 +28,8 @@ struct HkUiState {
     bool map_rainfall_mode = false;
     // Page 4: false = Map + Top Districts + Brief Alerts, true = Full Warning Details & 18-district rain table
     bool storm_detail_mode = false;
+    // Page 5: false = Today (今日), true = Tomorrow (明日)
+    bool sun_tomorrow_mode = false;
     // Temporary status banner message (e.g. "正在更新天文台資料...")
     std::string toast_message;
 };
@@ -36,8 +38,8 @@ class HkDashboardUi {
 public:
     explicit HkDashboardUi(const HkFontPack& fonts) : fonts_(fonts) {}
 
-    // Render any of the 4 core weather dashboard pages:
-    // ① 本區天氣 -> ② 九天預報 -> ③ 十八區溫度 -> ④ 大雨及雷暴區域資訊 -> ①
+    // Render any of the 5 core weather dashboard pages:
+    // ① 本區天氣 -> ② 九天預報 -> ③ 十八區溫度 -> ④ 大雨及雷暴區域資訊 -> ⑤ 日出日落 -> ①
     void RenderPage(HkCanvas& c, const HkWeatherData& wx,
                     const HkDeviceStatus& dev, const HkUiState& ui) const;
 
@@ -83,6 +85,9 @@ private:
     void RenderPage4HeavyRainThunder(HkCanvas& c, const HkWeatherData& wx,
                                      const HkDeviceStatus& dev,
                                      bool detail_mode) const;
+    void RenderPage5SunTimes(HkCanvas& c, const HkWeatherData& wx,
+                             const HkDeviceStatus& dev,
+                             bool tomorrow_mode) const;
 
     HkFontPack fonts_;
 };

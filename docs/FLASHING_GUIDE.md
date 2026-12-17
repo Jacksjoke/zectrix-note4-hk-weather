@@ -9,13 +9,13 @@
 
 ## 1. Pre-Built `.bin` Files & Checksums
 
-`release/zectrix-note4-hk-weather-merged.bin` is included directly in this repository and in GitHub Release [`v1.0.0`](https://github.com/Jacksjoke/zectrix-note4-hk-weather/releases/tag/v1.0.0). Verify its integrity anytime from the project root using `shasum -a 256 -c release/SHA256SUMS.txt`.
+`release/zectrix-note4-hk-weather-merged.bin` is included directly in this repository and in GitHub Release [`v2.0.0`](https://github.com/Jacksjoke/zectrix-note4-hk-weather/releases/tag/v2.0.0). Verify its integrity anytime from the project root using `shasum -a 256 -c release/SHA256SUMS.txt`.
 
 | File | Source | Flash Offset | Size | SHA-256 |
 | :--- | :--- | :---: | ---: | :--- |
-| `release/zectrix-note4-hk-weather-merged.bin` | Tracked in Git & Release `v1.0.0` | **`0x0`** | `1,966,784` B (1.88 MiB) | `e74b2898b255537fd81a43b4f44c0e5b790071859a516319113303c84a03a5eb` |
-| `build/zectrix_hk_weather.bin` | Generated locally via `idf.py build` | `0x10000` | `1,901,248` B (1.81 MiB) | `e7d8a1cd7cee9bcea68b0ddd04acb7a049cfa985ce3bd8a14f2641c099a50fc8` |
-| `build/bootloader/bootloader.bin` | Generated locally via `idf.py build` | `0x0` | `21,088` B (20.6 KiB) | `b49d05fc950a811c9d8e28ce0d897f316d4e0cff7f025a7e7ef66f983df28b4b` |
+| `release/zectrix-note4-hk-weather-merged.bin` | Tracked in Git & Release `v2.0.0` | **`0x0`** | `1,995,488` B (1.90 MiB) | `9a06dd03147e7a3fc9990035f84308d8f5ec58883fd0b08cf6edcfc29506cb4a` |
+| `build/zectrix_hk_weather.bin` | Generated locally via `idf.py build` | `0x10000` | `1,929,952` B (1.84 MiB) | `542fd7be659530daad998ea7b7cdd7baa9211bbe7a3026e70b899624c140211a` |
+| `build/bootloader/bootloader.bin` | Generated locally via `idf.py build` | `0x0` | `21,088` B (20.6 KiB) | `c8da755a240d81e081aad553c1bebd15695011bd1cdfc0730b8adeaee2d852ee` |
 | `build/partition_table/partition-table.bin` | Generated locally via `idf.py build` | `0x8000` | `3,072` B (3.0 KiB) | `1edad21a69d0791cb6fe8a4f47ea7c64cfd302031f8db2c9f68cdc9568ca124c` |
 
 > Note: `build/` is gitignored; run `idf.py build` (Option D) if you need the three individual partition `.bin` files.
@@ -97,6 +97,8 @@ If no Wi-Fi credentials were compiled in via `menuconfig`, the NOTE 4 automatica
 
 | Button | Short Click | Long Press |
 | :--- | :--- | :--- |
-| **DOWN (`GPIO18`)** | Next page (`① → ② → ③ → ④ → ①`) | **Hold 3.0 s:** Safe shutdown (cuts `GPIO17` battery latch) |
-| **UP (`GPIO39`)** | Previous page (`① → ④ → ③ → ② → ①`) | — |
-| **OK (`GPIO0`)** | Page ①: Sync now · Page ②: Grid ↔ Chart · Page ③: Temp ↔ Rain · Page ④: Map ↔ Details | **Hold 1.5 s:** Open Settings Menu (District, **Language TC/EN**, Refresh, Auto-Cycle, Alert Auto-Jump, Sync, Wi-Fi QR Portal) |
+| **DOWN (`GPIO18`)** | Next page (`① → ② → ③ → ④ → ⑤ → ①`) | **Hold 3.0 s:** Safe shutdown (cuts `GPIO17` battery latch) |
+| **UP (`GPIO39`)** | Previous page (`① → ⑤ → ④ → ③ → ② → ①`) | — |
+| **OK (`GPIO0`)** | Page ①: Sync · Page ②: Grid ↔ Chart · Page ③: Temp ↔ Rain · Page ④: Map ↔ Details · Page ⑤: Today ↔ Tomorrow | **Hold 1.5 s:** Open Settings Menu (District, **Language TC/EN**, Refresh, **Idle Auto-Switch 30s/60s/2m/5m/Off**, Alert Auto-Jump, Sync, Wi-Fi QR Portal) |
+
+> **Idle Auto-Switch & Low-Power Light Sleep (`v2.0.0`):** Between updates, the NOTE 4 powers off Wi-Fi and enters ESP32-S3 Light Sleep (waking instantly on any `UP`/`DOWN`/`OK` press). When idle, all 5 pages rotate every **60 seconds** by default (or set **`30 min` refresh + `2–5 min` auto-switch** in Settings for the recommended balanced ~22–30 day battery life). Overnight (`00:00–06:30` HKT), rotation pauses and polling stretches to 60 min unless an active severe HKO warning triggers 5-min storm mode.

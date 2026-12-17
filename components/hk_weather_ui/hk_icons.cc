@@ -688,6 +688,73 @@ void DrawHkSkyline(HkCanvas& c, int x, int y, int w, int h, bool black) {
     c.DashedHLine(x + 28, base_y + 6, w - 56, 5, 7, black);
 }
 
+void DrawSunHorizonIcon(HkCanvas& c, int x, int y, bool rising, bool black) {
+    // 22x18 px crisp vector sunrise/sunset emblem
+    const int cx = x + 11;
+    const int hy = y + 14;
+
+    // Direction arrow at very top (up arrow for sunrise, down arrow for sunset)
+    if (rising) {
+        c.Line(cx, y + 1, cx - 3, y + 4, black);
+        c.Line(cx, y + 1, cx + 3, y + 4, black);
+        c.VLine(cx, y + 1, 5, black);
+    } else {
+        c.VLine(cx, y + 1, 5, black);
+        c.Line(cx, y + 5, cx - 3, y + 2, black);
+        c.Line(cx, y + 5, cx + 3, y + 2, black);
+    }
+
+    // Half-sun dome resting cleanly on the horizon
+    const int r = 5;
+    for (int dy = -r; dy <= 0; ++dy) {
+        for (int dx = -r; dx <= r; ++dx) {
+            const int d2 = dx * dx + dy * dy;
+            if (rising) {
+                // Solid crisp rising sun dome
+                if (d2 <= r * r) c.Pixel(cx + dx, hy + dy, black);
+            } else {
+                // Bold ring setting sun dome for immediate visual contrast
+                if (d2 <= r * r && d2 >= (r - 2) * (r - 2)) {
+                    c.Pixel(cx + dx, hy + dy, black);
+                }
+            }
+        }
+    }
+
+    // Side & diagonal rays above horizon
+    c.Line(cx - 8, hy - 2, cx - 6, hy - 2, black);
+    c.Line(cx + 6, hy - 2, cx + 8, hy - 2, black);
+    c.Line(cx - 6, hy - 6, cx - 4, hy - 4, black);
+    c.Line(cx + 4, hy - 4, cx + 6, hy - 6, black);
+
+    // Horizon line + subtle reflection ripple
+    c.HLine(x + 1, hy, 20, black);
+    c.HLine(x + 4, hy + 2, 14, black);
+}
+
+void DrawSolarMarker(HkCanvas& c, int cx, int cy, bool daytime) {
+    if (daytime) {
+        // White halo + bold sun disc with 8 short radiant rays
+        c.FillCircle(cx, cy, 6, false);
+        c.FillCircle(cx, cy, 4, true);
+        c.FillCircle(cx, cy, 2, false);
+        c.FillCircle(cx, cy, 1, true);
+        c.HLine(cx - 7, cy, 2, true);
+        c.HLine(cx + 6, cy, 2, true);
+        c.VLine(cx, cy - 7, 2, true);
+        c.VLine(cx, cy + 6, 2, true);
+        c.Pixel(cx - 5, cy - 5, true);
+        c.Pixel(cx + 5, cy - 5, true);
+        c.Pixel(cx - 5, cy + 5, true);
+        c.Pixel(cx + 5, cy + 5, true);
+    } else {
+        // White halo + crisp crescent moon below horizon
+        c.FillCircle(cx, cy, 5, false);
+        c.FillCircle(cx, cy, 4, true);
+        c.FillCircle(cx + 2, cy - 1, 3, false);
+    }
+}
+
 void DrawBatteryIcon(HkCanvas& c, int x, int y, int percent, bool charging,
                      bool valid, bool black) {
     // 20x10 battery shell + 2px terminal nub

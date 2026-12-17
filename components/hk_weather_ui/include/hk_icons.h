@@ -37,6 +37,10 @@ void DrawShieldCheck(HkCanvas& c, int x, int y, bool black = true);
 // Minimalist standby power icon (26x26 px) + Hong Kong skyline silhouette art
 void DrawPowerIcon(HkCanvas& c, int cx, int cy, int r, bool black = true);
 void DrawHkSkyline(HkCanvas& c, int x, int y, int w, int h, bool black = true);
+// Sunrise (rising=true) or Sunset (rising=false) horizon emblem inside 22x18 px
+void DrawSunHorizonIcon(HkCanvas& c, int x, int y, bool rising, bool black = true);
+// Live solar/lunar position marker along the 24-hour trajectory curve
+void DrawSolarMarker(HkCanvas& c, int cx, int cy, bool daytime);
 
 // Draw official Hong Kong Observatory monochrome warning signal emblem
 // inside square [x, y, size, size] (ideal at 22-26px):

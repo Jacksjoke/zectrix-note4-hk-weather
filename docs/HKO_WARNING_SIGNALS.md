@@ -34,15 +34,16 @@ Cancelled warnings (`actionCode == "CANCEL"`) are automatically excluded, and ac
 
 ---
 
-## 2. Visual Adaptation Across All 4 Pages
+## 2. Visual Adaptation Across All 5 Pages
 
 | Screen | Behavior When Warnings Are Active |
 | :--- | :--- |
-| **Top Header (All 4 Pages)** | Displays an inverted high-contrast warning badge (TC/EN localized, e.g. `⚠T8NE`, `⚠黑雨` / `⚠BLK`, `⚠紅雨` / `⚠RED`, `⚠雷暴` / `⚠TS`, `⚠大雨` / `⚠HVY`) beside the page title so alerts remain visible regardless of which page is open. |
+| **Top Header (All 5 Pages)** | Displays an inverted high-contrast warning badge (TC/EN localized, e.g. `⚠T8NE`, `⚠黑雨` / `⚠BLK`, `⚠紅雨` / `⚠RED`, `⚠雷暴` / `⚠TS`, `⚠大雨` / `⚠HVY`) beside the page title so alerts remain visible regardless of which page is open. |
 | **① 本區天氣 (Local Weather)** | Renders a high-contrast framed warning bar with up to **4** official monochrome emblems (`24×24 px`) and localized TC/EN short labels (plus active timestamp when 1–2 signals are active). When a Typhoon signal is active (`TC1`–`TC10`), automatically elevates live Tropical Cyclone bulletins (`flw.tcInfo` / `rhrread.tcmessage`) into the main forecast box. |
 | **② 九天預報 (9-Day Forecast)** | Retains the global `⚠` header chip while keeping all 9 days readable. |
 | **③ 十八區溫度 (18 Districts Temperature)** | Shows `⚠` header chip; press `OK` to switch from temperature to live 60-minute district rainfall (`mm`) with 3-tier severity badges (`10+` / `30+` / `70+ mm`). |
 | **④ 大雨及雷暴區域資訊** | Highlights 4 dedicated status chips (**暴雨警告**, **雷暴警告**, **北區水浸**, **局部大雨**), renders the HK regional rainfall & lightning (`⚡`) map, top-5 rainfall districts bar chart, and full `warningInfo` + `swt` bulletins (`OK` toggle). |
+| **⑤ 日出日落 (Sunrise & Sunset)** | Retains the global `⚠` header chip above the 24-hour solar arc; active severe warnings automatically bypass overnight quiet mode and force 5-minute polling. |
 
 | Typhoon No. 8 NE + Black Rainstorm (Page ①) | Red Rainstorm + Flood + Thunder (Page ①) | Heavy Rain & Thunder Map (Page ④) |
 | :---: | :---: | :---: |

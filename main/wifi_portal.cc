@@ -229,9 +229,18 @@ void WifiPortalManager::LoadConfig(HkAppConfig* out) {
     if (nvs_get_u16(h, "ref_min", &rmin) == ESP_OK && rmin >= 5 && rmin <= 120) {
         out->refresh_interval_min = rmin;
     }
+    uint8_t cfg_ver = 1;
+    (void)nvs_get_u8(h, "cfg_ver", &cfg_ver);
+
     uint16_t cyc = out->auto_cycle_sec;
     if (nvs_get_u16(h, "cyc_sec", &cyc) == ESP_OK && cyc <= 600) {
-        out->auto_cycle_sec = cyc;
+        if (cfg_ver < 2 && cyc == 0 && CONFIG_HKWX_AUTO_CYCLE_SEC > 0) {
+            // One-time upgrade migration: v1 defaulted cyc_sec=0; enable idle auto-switch by default.
+            out->auto_cycle_sec = static_cast<uint16_t>(
+                std::clamp(CONFIG_HKWX_AUTO_CYCLE_SEC, 0, 600));
+        } else {
+            out->auto_cycle_sec = cyc;
+        }
     }
     uint8_t aj = out->alert_auto_jump ? 1 : 0;
     if (nvs_get_u8(h, "alert_jmp", &aj) == ESP_OK) {
@@ -239,6 +248,9 @@ void WifiPortalManager::LoadConfig(HkAppConfig* out) {
     }
 
     nvs_close(h);
+    if (cfg_ver < 2) {
+        SaveConfig(*out);
+    }
 }
 
 esp_err_t WifiPortalManager::SaveConfig(const HkAppConfig& cfg) {
@@ -253,6 +265,7 @@ esp_err_t WifiPortalManager::SaveConfig(const HkAppConfig& cfg) {
     if (err == ESP_OK) err = nvs_set_u16(h, "ref_min", cfg.refresh_interval_min);
     if (err == ESP_OK) err = nvs_set_u16(h, "cyc_sec", cfg.auto_cycle_sec);
     if (err == ESP_OK) err = nvs_set_u8(h, "alert_jmp", cfg.alert_auto_jump ? 1 : 0);
+    if (err == ESP_OK) err = nvs_set_u8(h, "cfg_ver", 2);
     if (err == ESP_OK) err = nvs_commit(h);
     nvs_close(h);
     return err;
@@ -269,14 +282,19 @@ void WifiPortalManager::WifiEventHandler(void* arg, esp_event_base_t base,
             esp_wifi_connect();
         }
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
+        const auto* disc = static_cast<const wifi_event_sta_disconnected_t*>(data);
+        const int reason = disc ? static_cast<int>(disc->reason) : -1;
         self->wifi_connected_.store(false);
         self->ip_addr_.clear();
         if (self->sta_want_connect_.load() && self->sta_retry_count_ < kMaxStaRetries) {
             ++self->sta_retry_count_;
-            ESP_LOGW(kTag, "STA disconnected, retry %d/%d",
-                     self->sta_retry_count_, kMaxStaRetries);
+            ESP_LOGW(kTag, "STA disconnected (reason=%d), retry %d/%d",
+                     reason, self->sta_retry_count_, kMaxStaRetries);
             esp_wifi_connect();
         } else if (self->sta_want_connect_.load()) {
+            ESP_LOGW(kTag, "STA connect failed after %d retries (reason=%d)",
+                     kMaxStaRetries, reason);
+            self->sta_want_connect_.store(false);
             xEventGroupSetBits(self->events_, kBitFailed);
         }
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
@@ -311,21 +329,29 @@ bool WifiPortalManager::ConnectSta(const std::string& ssid,
                  sizeof(wcfg.sta.password) - 1);
     wcfg.sta.threshold.authmode =
         password.empty() ? WIFI_AUTH_OPEN : WIFI_AUTH_WPA_PSK;
+    wcfg.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
+    wcfg.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
     wcfg.sta.pmf_cfg.capable = true;
     wcfg.sta.pmf_cfg.required = false;
 
     if (esp_wifi_set_mode(WIFI_MODE_STA) != ESP_OK ||
         esp_wifi_set_config(WIFI_IF_STA, &wcfg) != ESP_OK ||
         esp_wifi_start() != ESP_OK) {
+        sta_want_connect_.store(false);
         return false;
     }
-    // Enable Wi-Fi modem sleep to conserve battery while idle
-    esp_wifi_set_ps(WIFI_PS_MIN_MODEM);
 
     const EventBits_t bits = xEventGroupWaitBits(
         events_, kBitConnected | kBitFailed, pdTRUE, pdFALSE,
         pdMS_TO_TICKS(timeout_ms));
-    return (bits & kBitConnected) != 0;
+    const bool ok = (bits & kBitConnected) != 0;
+    if (ok) {
+        // Enable Wi-Fi modem sleep only after association succeeds
+        esp_wifi_set_ps(WIFI_PS_MIN_MODEM);
+    } else {
+        sta_want_connect_.store(false);
+    }
+    return ok;
 }
 
 void WifiPortalManager::DisconnectSta() {
@@ -404,7 +430,8 @@ bool WifiPortalManager::SyncSntpAndSaveRtc(RtcPcf8563* rtc, uint32_t timeout_ms)
     return false;
 }
 
-bool WifiPortalManager::GetLocalClock(std::string* hhmm, std::string* mmdd) const {
+bool WifiPortalManager::GetLocalClock(std::string* hhmm, std::string* mmdd,
+                                      int* year, int* month, int* day) const {
     const std::time_t now = std::time(nullptr);
     std::tm local_tm = {};
     localtime_r(&now, &local_tm);
@@ -421,6 +448,9 @@ bool WifiPortalManager::GetLocalClock(std::string* hhmm, std::string* mmdd) cons
         std::snprintf(buf, sizeof(buf), "%02d/%02d", local_tm.tm_mon + 1, local_tm.tm_mday);
         *mmdd = buf;
     }
+    if (year) *year = local_tm.tm_year + 1900;
+    if (month) *month = local_tm.tm_mon + 1;
+    if (day) *day = local_tm.tm_mday;
     return true;
 }
 
@@ -557,7 +587,7 @@ esp_err_t WifiPortalManager::StartConfigPortal(const HkAppConfig& current_cfg) {
 
     // Start lightweight Captive Portal DNS responder (UDP 53 -> 192.168.4.1)
     dns_running_.store(true, std::memory_order_release);
-    xTaskCreate(&WifiPortalManager::DnsServerTask, "captive_dns", 3072,
+    xTaskCreate(&WifiPortalManager::DnsServerTask, "captive_dns", 4096,
                 this, 3, &dns_task_);
 
     ESP_LOGI(kTag, "SoftAP captive portal running: SSID=%s http://%s", kApSsid, kApIp);
@@ -699,8 +729,8 @@ esp_err_t WifiPortalManager::HandleRootGet(httpd_req_t* req) {
         "<div class='hero'><div class='htop'><div><h1>";
     html += en ? "ZECTRIX NOTE 4 HK Weather Setup" : "ZECTRIX NOTE 4 香港天氣設定";
     html += "</h1><p>";
-    html += en ? "① Local → ② 9-Day → ③ 18-Dist Temp → ④ Rain & Storm"
-               : "① 本區天氣 → ② 九天預報 → ③ 十八區溫度 → ④ 大雨及雷暴區域資訊";
+    html += en ? "① Local → ② 9-Day → ③ 18-Dist → ④ Storm → ⑤ Sun"
+               : "① 本區 → ② 九天 → ③ 十八區溫度 → ④ 大雨雷暴 → ⑤ 日出日落";
     html += "</p></div><div class='langbar'>"
             "<a class='lbtn";
     html += en ? "" : " on";
@@ -793,19 +823,31 @@ esp_err_t WifiPortalManager::HandleRootGet(httpd_req_t* req) {
     }
 
     html += "</select><label for='cyc_sec'>";
-    html += en ? "Auto-Cycle 4 Weather Pages" : "自動輪播四個天氣頁面";
+    html += en ? "Idle Auto-Switch 5 Pages (When No Manual Control)"
+               : "無人操作自動輪播五頁（①→②→③→④→⑤）";
     html += "</label><select id='cyc_sec' name='cyc_sec'>";
-    static constexpr uint16_t kCycPresets[4] = {0, 30, 60, 120};
+    static constexpr uint16_t kCycPresets[5] = {30, 60, 120, 300, 0};
     bool matched_cyc = false;
     for (uint16_t cs : kCycPresets) {
-        char opt[112];
+        char opt[120];
         const bool sel = (self->portal_cfg_.auto_cycle_sec == cs);
         if (sel) matched_cyc = true;
         if (cs == 0) {
             std::snprintf(opt, sizeof(opt),
-                          en ? "<option value='0'%s>Off (Manual button press, best battery)</option>"
-                             : "<option value='0'%s>關閉（手動按鍵翻頁，最省電）</option>",
+                          en ? "<option value='0'%s>Off (Manual button press only)</option>"
+                             : "<option value='0'%s>關閉（僅手動按鍵翻頁）</option>",
                           sel ? " selected" : "");
+        } else if (cs == 60) {
+            std::snprintf(opt, sizeof(opt),
+                          en ? "<option value='60'%s>Every 60 seconds (Recommended)</option>"
+                             : "<option value='60'%s>每 60 秒自動切換（建議）</option>",
+                          sel ? " selected" : "");
+        } else if (cs >= 120 && (cs % 60) == 0) {
+            std::snprintf(opt, sizeof(opt),
+                          en ? "<option value='%u'%s>Every %u minutes</option>"
+                             : "<option value='%u'%s>每 %u 分鐘自動切換</option>",
+                          static_cast<unsigned>(cs), sel ? " selected" : "",
+                          static_cast<unsigned>(cs / 60));
         } else {
             std::snprintf(opt, sizeof(opt),
                           en ? "<option value='%u'%s>Every %u seconds</option>"
@@ -920,7 +962,6 @@ esp_err_t WifiPortalManager::HandleSavePost(httpd_req_t* req) {
     }
 
     self->SaveConfig(self->portal_cfg_);
-    self->portal_submitted_.store(true, std::memory_order_release);
 
     const bool en = (self->portal_cfg_.language == HkLanguage::kEn);
     const auto& dm = GetHkDistrictMeta(self->portal_cfg_.home_district);
@@ -957,5 +998,9 @@ esp_err_t WifiPortalManager::HandleSavePost(httpd_req_t* req) {
     }
     resp += "</div></body></html>";
     httpd_resp_set_type(req, "text/html; charset=utf-8");
-    return httpd_resp_send(req, resp.c_str(), resp.size());
+    httpd_resp_set_hdr(req, "Connection", "close");
+    const esp_err_t send_err = httpd_resp_send(req, resp.c_str(), resp.size());
+    // Signal main loop AFTER sending the confirmation response to avoid tearing down SoftAP mid-reply
+    self->portal_submitted_.store(true, std::memory_order_release);
+    return send_err;
 }

@@ -19,7 +19,8 @@ enum class HkPage : uint8_t {
     kNineDayForecast = 1,  // ② 九天預報
     kDistrictMap = 2,      // ③ 十八區溫度
     kHeavyRainThunder = 3, // ④ 大雨及雷暴區域資訊
-    kCount = 4,
+    kSunTimes = 4,         // ⑤ 日出日落
+    kCount = 5,
 };
 
 inline HkPage NextHkPage(HkPage page) {
@@ -111,6 +112,33 @@ struct HkSpecialTip {
     bool is_heavy_rain_related = false;
 };
 
+struct HkSunDay {
+    bool valid = false;
+    bool from_hko_api = false;  // true = HKO Open Data SRS, false = NOAA HK calc
+    int year = 0;
+    int month = 0;
+    int day = 0;
+    std::string date_iso;       // "2026-12-05"
+    std::string date_short;     // "12/05"
+
+    int dawn_min = 0;           // Civil dawn (-6°), minutes from 00:00 HKT
+    int sunrise_min = 0;        // Official sunrise (-0.833°), minutes from 00:00 HKT
+    int transit_min = 0;        // Solar noon (meridian transit), minutes from 00:00 HKT
+    int sunset_min = 0;         // Official sunset (-0.833°), minutes from 00:00 HKT
+    int dusk_min = 0;           // Civil dusk (-6°), minutes from 00:00 HKT
+    int daylight_min = 0;       // sunset_min - sunrise_min
+    int daylight_delta_min = 0; // vs previous day (e.g. -1, 0, +1)
+
+    std::string dawn_hhmm;      // "06:25"
+    std::string sunrise_hhmm;   // "06:49"
+    std::string transit_hhmm;   // "12:14"
+    std::string sunset_hhmm;    // "17:39"
+    std::string dusk_hhmm;      // "18:04"
+
+    float max_altitude_deg = 0.0f;  // Peak solar elevation at transit (degrees)
+    float solar_decl_rad = 0.0f;    // Solar declination (radians) for 24h curve
+};
+
 struct HkWeatherData {
     bool has_rhrread = false;
     bool has_flw = false;
@@ -119,6 +147,9 @@ struct HkWeatherData {
     // Current report (rhrread)
     std::string rhrread_update_time;   // "HH:MM"
     std::string rhrread_update_date;   // "MM/DD"
+    int rhrread_year = 0;
+    int rhrread_month = 0;
+    int rhrread_day = 0;
     std::string rainfall_window;       // "18:45-19:45"
     std::string lightning_window;      // "19:00-20:00"
     int primary_icon = 50;
@@ -164,6 +195,10 @@ struct HkWeatherData {
     int peak_rain_district = -1;
     int peak_rain_mm = 0;
 
+    // Daily Sunrise, Transit & Sunset (Page 5: HKO Open Data SRS + NOAA HK fallback)
+    HkSunDay sun_today;
+    HkSunDay sun_tomorrow;
+
     std::string last_error;
 };
 
@@ -176,6 +211,9 @@ struct HkDeviceStatus {
     bool time_valid = false;
     std::string clock_hhmm = "--:--";
     std::string date_label = "--/--";
+    int year = 0;
+    int month = 0;
+    int day = 0;
 
     bool battery_valid = false;
     uint8_t battery_percent = 0;
@@ -185,7 +223,7 @@ struct HkDeviceStatus {
     uint8_t home_district = static_cast<uint8_t>(HkDistrictId::kYauTsimMong);
     HkLanguage language = HkLanguage::kTc;
     uint16_t refresh_interval_min = 15;
-    uint16_t auto_cycle_sec = 0;
+    uint16_t auto_cycle_sec = 60;
     bool alert_auto_jump = true;
     bool storm_fast_poll_active = false;
 };

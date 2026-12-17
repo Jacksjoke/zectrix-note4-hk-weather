@@ -1,10 +1,12 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <ctime>
 #include <string>
 
 #include "esp_log.h"
 #include "esp_sleep.h"
+#include "esp_system.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -32,12 +34,31 @@ namespace {
 
 constexpr char kTag[] = "hk_weather_app";
 constexpr int kMaxPartialBeforeFull = 6;
+constexpr int64_t kSntpResyncPeriodUs = 12LL * 3600LL * 1000000LL;  // Sync SNTP every 12h (RTC keeps time)
+constexpr int64_t kMaxSleepSliceUs = 300LL * 1000000LL;             // Wake at least every 5 min
+constexpr TickType_t kMenuIdleTimeout = pdMS_TO_TICKS(90000);       // Auto-exit Settings after 90s idle
+
+bool IsOvernightQuietWindow() {
+    const std::time_t now = std::time(nullptr);
+    std::tm local_tm = {};
+    localtime_r(&now, &local_tm);
+    if (local_tm.tm_year + 1900 < 2024) {
+        return false;
+    }
+    const int mins = local_tm.tm_hour * 60 + local_tm.tm_min;
+    // 00:00 - 06:29 HKT overnight power-saving quiet hours
+    return mins < (6 * 60 + 30);
+}
 
 class HkWeatherApp {
 public:
     HkWeatherApp() = default;
 
     void Run() {
+        ESP_LOGI(kTag, "Booting ZECTRIX NOTE 4 HK Weather (reset_reason=%d, free_stack=%u)",
+                 static_cast<int>(esp_reset_reason()),
+                 static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)));
+
         // 1. Initialize ZECTRIX NOTE 4 hardware (asserts GPIO17 battery latch first!)
         esp_err_t err = board_.Init();
         if (err != ESP_OK) {
@@ -61,9 +82,15 @@ public:
         HkDashboardUi ui(fonts_);
 
         // 4. Initialize NVS, Wi-Fi stack, timezone (HKT-8), and seed clock from PCF8563 RTC
-        ESP_ERROR_CHECK(wifi_.Init());
+        const esp_err_t wifi_err = wifi_.Init();
+        if (wifi_err != ESP_OK) {
+            ESP_LOGE(kTag, "Wi-Fi stack init failed: %s (continuing offline)",
+                     esp_err_to_name(wifi_err));
+        }
         wifi_.LoadConfig(&cfg_);
         wifi_.InitTimezoneAndLoadRtc(board_.rtc());
+        // Peripheral/audio rail (GPIO42) is no longer needed once RTC is loaded
+        board_.SetPeripheralPower(false);
 
         // 5. Boot splash screen
         const bool en = (cfg_.language == HkLanguage::kEn);
@@ -73,29 +100,65 @@ public:
         FlushFull();
 
         // 6. Connect Wi-Fi or launch SoftAP provisioning portal if unconfigured
-        if (cfg_.wifi_ssid.empty()) {
+        if (wifi_err != ESP_OK) {
+            wx_.last_error = en ? "Wi-Fi init failed — running offline"
+                                : "Wi-Fi 初始化失敗（離線模式）";
+        } else if (cfg_.wifi_ssid.empty()) {
             RunWifiPortal(ui, en ? "First-time setup: scan Left QR to join AP & open setup"
                                  : "首次使用：請掃描左側 QR 碼加入熱點自動開啟設定頁");
         } else {
             ConnectAndInitialSync(ui);
         }
 
-        // 7. Main 4-page circular dashboard event loop:
-        //    ① 本區天氣 -> ② 九天預報 -> ③ 十八區溫度 -> ④ 大雨及雷暴區域資訊 -> ①
+        // 7. Main 5-page circular dashboard event loop:
+        //    ① 本區天氣 -> ② 九天預報 -> ③ 十八區溫度 -> ④ 大雨及雷暴區域資訊 -> ⑤ 日出日落 -> ①
         HkUiState ui_state;
         ui_state.current_page = HkPage::kLocalWeather;
         ApplyWarningAlertTransition(&ui_state, true);
         RenderAndFlushDashboard(ui, ui_state, true);
 
         int64_t last_cycle_us = esp_timer_get_time();
+        bool manual_grace_active = false;
 
         while (true) {
-            ZectrixButtonEvent ev = {};
-            const bool got_btn = board_.WaitButton(&ev, pdMS_TO_TICKS(1000));
             const int64_t now_us = esp_timer_get_time();
+            const bool quiet_night = !wx_.severe_warning_active && IsOvernightQuietWindow();
+
+            // Compute next scheduled HKO auto-refresh deadline
+            uint16_t effective_min =
+                wx_.severe_warning_active
+                    ? std::min<uint16_t>(cfg_.refresh_interval_min,
+                                         static_cast<uint16_t>(CONFIG_HKWX_STORM_REFRESH_MIN))
+                    : cfg_.refresh_interval_min;
+            if (quiet_night) {
+                effective_min = std::max<uint16_t>(effective_min, 60);
+            }
+            const int64_t refresh_period_us =
+                static_cast<int64_t>(effective_min) * 60LL * 1000000LL;
+            const int64_t until_sync_us =
+                std::max<int64_t>(0, (last_sync_us_ + refresh_period_us) - now_us);
+
+            // Compute next idle 5-page auto-switch deadline (paused overnight unless manual)
+            const bool cycle_enabled = (cfg_.auto_cycle_sec > 0) && !quiet_night;
+            int64_t until_cycle_us = kMaxSleepSliceUs;
+            if (cycle_enabled) {
+                const uint16_t wait_sec =
+                    manual_grace_active
+                        ? std::max<uint16_t>(cfg_.auto_cycle_sec, 60)
+                        : cfg_.auto_cycle_sec;
+                const int64_t cycle_us = static_cast<int64_t>(wait_sec) * 1000000LL;
+                until_cycle_us = std::max<int64_t>(0, (last_cycle_us + cycle_us) - now_us);
+            }
+
+            // Sleep in ESP32-S3 Light Sleep (~1 mA) until button press or next timer event!
+            const int64_t sleep_us = std::min({until_sync_us, until_cycle_us, kMaxSleepSliceUs});
+            ZectrixButtonEvent ev = {};
+            const bool got_btn = board_.LightSleepWaitButton(&ev, sleep_us);
+            const int64_t wake_now_us = esp_timer_get_time();
 
             if (got_btn) {
-                last_cycle_us = now_us;
+                // Any manual button control resets idle auto-switch and grants a reading grace pause.
+                manual_grace_active = true;
 
                 // Global 3-second DOWN hold -> clean hardware shutdown (GPIO17 release)
                 if (ev.button == ZectrixButton::kDown &&
@@ -117,46 +180,50 @@ public:
 
                 if (ev.action == ZectrixButtonAction::kClick) {
                     if (ev.button == ZectrixButton::kDown) {
-                        // Advance circularly: ① -> ② -> ③ -> ④ -> ①
+                        // Advance circularly: ① -> ② -> ③ -> ④ -> ⑤ -> ①
                         ui_state.current_page = NextHkPage(ui_state.current_page);
                         RenderAndFlushDashboard(ui, ui_state, true);
                     } else if (ev.button == ZectrixButton::kUp) {
-                        // Reverse circularly: ① -> ④ -> ③ -> ② -> ①
+                        // Reverse circularly: ① -> ⑤ -> ④ -> ③ -> ② -> ①
                         ui_state.current_page = PrevHkPage(ui_state.current_page);
                         RenderAndFlushDashboard(ui, ui_state, true);
                     } else if (ev.button == ZectrixButton::kOk) {
                         HandlePageOkAction(ui, &ui_state);
                     }
                 }
+                last_cycle_us = esp_timer_get_time();
                 continue;
             }
 
-            // Storm-adaptive HKO auto-refresh:
-            // Automatically accelerates to CONFIG_HKWX_STORM_REFRESH_MIN (default 5 min)
-            // whenever a severe HKO warning signal is in force.
-            const uint16_t effective_min =
-                wx_.severe_warning_active
-                    ? std::min<uint16_t>(cfg_.refresh_interval_min,
-                                         static_cast<uint16_t>(CONFIG_HKWX_STORM_REFRESH_MIN))
-                    : cfg_.refresh_interval_min;
-            const int64_t refresh_period_us =
-                static_cast<int64_t>(effective_min) * 60LL * 1000000LL;
-            if (now_us - last_sync_us_ >= refresh_period_us) {
-                ESP_LOGI(kTag, "Auto-refresh interval reached (%u min, storm=%d)",
+            // Timer wakeup: check if HKO auto-refresh is due
+            if (wake_now_us - last_sync_us_ >= refresh_period_us) {
+                ESP_LOGI(kTag, "Auto-refresh interval reached (%u min, storm=%d, night=%d)",
                          static_cast<unsigned>(effective_min),
-                         wx_.severe_warning_active ? 1 : 0);
+                         wx_.severe_warning_active ? 1 : 0,
+                         quiet_night ? 1 : 0);
                 SyncWeatherWithFeedback(ui, &ui_state);
                 RenderAndFlushDashboard(ui, ui_state, true);
                 last_cycle_us = esp_timer_get_time();
                 continue;
             }
 
-            // Optional page auto-cycle: ① -> ② -> ③ -> ④ -> ①
-            if (cfg_.auto_cycle_sec > 0) {
-                const int64_t cycle_us =
-                    static_cast<int64_t>(cfg_.auto_cycle_sec) * 1000000LL;
-                if (now_us - last_cycle_us >= cycle_us) {
+            // Timer wakeup: check if idle 5-page auto-switch is due
+            if (cycle_enabled) {
+                const uint16_t wait_sec =
+                    manual_grace_active
+                        ? std::max<uint16_t>(cfg_.auto_cycle_sec, 60)
+                        : cfg_.auto_cycle_sec;
+                const int64_t cycle_us = static_cast<int64_t>(wait_sec) * 1000000LL;
+                if (wake_now_us - last_cycle_us >= cycle_us) {
+                    manual_grace_active = false;
                     ui_state.current_page = NextHkPage(ui_state.current_page);
+                    if (ui_state.current_page == HkPage::kSunTimes) {
+                        // Show Today's live solar arc during unattended auto-rotation
+                        ui_state.sun_tomorrow_mode = false;
+                    }
+                    ESP_LOGI(kTag, "Idle auto-switch -> page %u (interval=%us)",
+                             static_cast<unsigned>(ui_state.current_page) + 1,
+                             static_cast<unsigned>(cfg_.auto_cycle_sec));
                     RenderAndFlushDashboard(ui, ui_state, true);
                     last_cycle_us = esp_timer_get_time();
                 }
@@ -178,11 +245,13 @@ private:
 
     HkDeviceStatus BuildDeviceStatus() {
         HkDeviceStatus dev;
-        dev.wifi_connected = wifi_.IsConnected();
-        dev.wifi_rssi = wifi_.GetRssi();
+        const bool live_wifi = wifi_.IsConnected();
+        dev.wifi_connected = live_wifi || last_wifi_ok_;
+        dev.wifi_rssi = live_wifi ? wifi_.GetRssi() : last_wifi_rssi_;
         dev.wifi_ssid = cfg_.wifi_ssid;
-        dev.ip_address = wifi_.GetIpAddress();
-        dev.time_valid = wifi_.GetLocalClock(&dev.clock_hhmm, &dev.date_label);
+        dev.ip_address = live_wifi ? wifi_.GetIpAddress() : last_wifi_ip_;
+        dev.time_valid = wifi_.GetLocalClock(&dev.clock_hhmm, &dev.date_label,
+                                             &dev.year, &dev.month, &dev.day);
 
         const ZectrixPowerSnapshot pwr = board_.ReadPowerSnapshot();
         dev.battery_valid = pwr.battery_valid;
@@ -287,6 +356,21 @@ private:
         board_.DrainButtons();
     }
 
+    void SyncSntpIfNeeded(uint32_t timeout_ms) {
+        const int64_t now_us = esp_timer_get_time();
+        if (has_sntp_ && (now_us - last_sntp_us_) < kSntpResyncPeriodUs) {
+            return;
+        }
+        // Briefly power I2C peripheral rail to write fresh SNTP time into PCF8563 RTC
+        board_.SetPeripheralPower(true);
+        vTaskDelay(pdMS_TO_TICKS(10));
+        if (wifi_.SyncSntpAndSaveRtc(board_.rtc(), timeout_ms)) {
+            has_sntp_ = true;
+            last_sntp_us_ = esp_timer_get_time();
+        }
+        board_.SetPeripheralPower(false);
+    }
+
     void ConnectAndInitialSync(const HkDashboardUi& ui) {
         const bool en = (cfg_.language == HkLanguage::kEn);
         std::string msg = (en ? "Connecting Wi-Fi: " : "正在連線 Wi-Fi：") + cfg_.wifi_ssid;
@@ -299,20 +383,30 @@ private:
         board_.SetPowerLed(true);
         const bool connected = wifi_.ConnectSta(cfg_.wifi_ssid, cfg_.wifi_password, 15000);
         if (connected) {
+            last_wifi_ok_ = true;
+            last_wifi_rssi_ = wifi_.GetRssi();
+            last_wifi_ip_ = wifi_.GetIpAddress();
             ui.RenderSplash(canvas_,
                             en ? "Wi-Fi connected, syncing time & HKO feeds..."
                                : "Wi-Fi 已連線，正在同步時間及天文台資料…",
-                            wifi_.GetIpAddress().c_str(), cfg_.language);
+                            last_wifi_ip_.c_str(), cfg_.language);
             FlushFull();
-            wifi_.SyncSntpAndSaveRtc(board_.rtc(), 6000);
+            SyncSntpIfNeeded(6000);
             hko_.FetchAll(&wx_, cfg_.language);
+            // Power off Wi-Fi radio immediately after sync to save ~20 mA during sleep!
+            wifi_.DisconnectSta();
             last_sync_us_ = esp_timer_get_time();
         } else {
+            last_wifi_ok_ = false;
+            last_wifi_rssi_ = -100;
+            last_wifi_ip_.clear();
+            wifi_.DisconnectSta();
             wx_.last_error = en ? "Wi-Fi failed — hold OK to open QR Setup"
                                 : "Wi-Fi 連線失敗，長按 OK 可開啟網頁配網";
             last_sync_us_ = esp_timer_get_time();
         }
         board_.SetPowerLed(false);
+        board_.SetPeripheralPower(false);
     }
 
     void SyncWeatherWithFeedback(const HkDashboardUi& ui, HkUiState* state) {
@@ -328,14 +422,22 @@ private:
             wifi_.ConnectSta(cfg_.wifi_ssid, cfg_.wifi_password, 12000);
         }
         if (wifi_.IsConnected()) {
-            wifi_.SyncSntpAndSaveRtc(board_.rtc(), 4000);
+            last_wifi_ok_ = true;
+            last_wifi_rssi_ = wifi_.GetRssi();
+            last_wifi_ip_ = wifi_.GetIpAddress();
+            SyncSntpIfNeeded(4000);
             hko_.FetchAll(&wx_, cfg_.language);
         } else {
+            last_wifi_ok_ = false;
+            last_wifi_rssi_ = -100;
             wx_.last_error = en ? "Wi-Fi disconnected — hold OK for Settings"
                                 : "Wi-Fi 未連線，請長按 OK 檢查設定";
         }
+        // Always shut down Wi-Fi radio once sync finishes (re-enabled on next scheduled sync)
+        wifi_.DisconnectSta();
         last_sync_us_ = esp_timer_get_time();
         board_.SetPowerLed(false);
+        board_.SetPeripheralPower(false);
         ApplyWarningAlertTransition(state, false);
     }
 
@@ -357,6 +459,10 @@ private:
                 state->storm_detail_mode = !state->storm_detail_mode;
                 RenderAndFlushDashboard(ui, *state, true);
                 break;
+            case HkPage::kSunTimes:
+                state->sun_tomorrow_mode = !state->sun_tomorrow_mode;
+                RenderAndFlushDashboard(ui, *state, true);
+                break;
             default:
                 break;
         }
@@ -375,7 +481,9 @@ private:
 
         while (true) {
             ZectrixButtonEvent ev = {};
-            if (!board_.WaitButton(&ev, portMAX_DELAY)) continue;
+            if (!board_.WaitButton(&ev, kMenuIdleTimeout)) {
+                return need_sync;  // Auto-exit Settings on inactivity so device can sleep
+            }
 
             if (ev.button == ZectrixButton::kDown &&
                 ev.action == ZectrixButtonAction::kLongPress) {
@@ -419,12 +527,12 @@ private:
                     wifi_.SaveConfig(cfg_);
                     draw(false);
                 } else if (sel == 3) {
-                    // Cycle auto-rotate: Off -> 30s -> 60s -> 120s
-                    static constexpr uint16_t kCycles[] = {0, 30, 60, 120};
-                    size_t idx = 0;
-                    for (size_t i = 0; i < 4; ++i) {
+                    // Cycle idle auto-switch: 30s -> 60s -> 2m -> 5m -> Off
+                    static constexpr uint16_t kCycles[] = {30, 60, 120, 300, 0};
+                    size_t idx = 1;
+                    for (size_t i = 0; i < 5; ++i) {
                         if (cfg_.auto_cycle_sec == kCycles[i]) {
-                            idx = (i + 1) % 4;
+                            idx = (i + 1) % 5;
                             break;
                         }
                     }
@@ -459,7 +567,9 @@ private:
 
         while (true) {
             ZectrixButtonEvent ev = {};
-            if (!board_.WaitButton(&ev, portMAX_DELAY)) continue;
+            if (!board_.WaitButton(&ev, kMenuIdleTimeout)) {
+                return;  // Auto-exit District Picker on inactivity
+            }
             if (ev.button == ZectrixButton::kDown &&
                 ev.action == ZectrixButtonAction::kLongPress) {
                 Shutdown(ui);
@@ -494,6 +604,8 @@ private:
             HkAppConfig updated;
             if (wifi_.ConsumePortalSubmitted(&updated)) {
                 cfg_ = updated;
+                // Allow mobile browser to finish receiving the "Settings Saved!" HTML
+                vTaskDelay(pdMS_TO_TICKS(600));
                 wifi_.StopConfigPortal();
                 ConnectAndInitialSync(ui);
                 return;
@@ -545,6 +657,11 @@ private:
     HkWeatherData wx_;
     std::string last_warning_sig_;
     int64_t last_sync_us_ = 0;
+    int64_t last_sntp_us_ = 0;
+    bool has_sntp_ = false;
+    bool last_wifi_ok_ = false;
+    int last_wifi_rssi_ = -100;
+    std::string last_wifi_ip_;
     bool has_full_base_ = false;
     int partial_count_ = 0;
 };

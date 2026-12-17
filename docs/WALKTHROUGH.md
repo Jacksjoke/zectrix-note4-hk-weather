@@ -7,7 +7,8 @@ flowchart LR
     P1["① 本區天氣<br/>Local Weather"] -->|DOWN| P2["② 九天預報<br/>9-Day Forecast"]
     P2 -->|DOWN| P3["③ 十八區溫度<br/>18 Districts Temp"]
     P3 -->|DOWN| P4["④ 大雨及雷暴區域資訊<br/>Heavy Rain & Thunder"]
-    P4 -->|DOWN| P1
+    P4 -->|DOWN| P5["⑤ 日出日落<br/>Sunrise & Sunset"]
+    P5 -->|DOWN| P1
 ```
 
 > **Hardware Compatibility (per [ZECTRIX NOTE 4 Wiki](https://wiki.zectrix.com/en/software/note4-development-guide)):**
@@ -39,6 +40,11 @@ All screenshots below are rendered directly by the firmware's C++17 engine (`com
 | :---: | :---: | :---: |
 | ![Page 4 Storm](previews/page4_storm_active.png) | ![Page 4 Detail](previews/page4_storm_detail.png) | ![Page 4 Calm](previews/page4_storm_calm.png) |
 
+### ⑤ 日出日落 (One-Day Sunrise & Sunset Solar Arc)
+| Daytime Solar Progress (14:20) | Nighttime Crescent View (20:05) | Tomorrow Preview (`OK` Toggle) |
+| :---: | :---: | :---: |
+| ![Page 5 Day](previews/page5_sun_day.png) | ![Page 5 Night](previews/page5_sun_night.png) | ![Page 5 Tomorrow](previews/page5_sun_tomorrow.png) |
+
 ### System & Setup Screens
 | 21 HKO Warning Signals | Settings Menu (Hold `OK` 1.5s) | 18-District Picker |
 | :---: | :---: | :---: |
@@ -57,9 +63,13 @@ All screenshots below are rendered directly by the firmware's C++17 engine (`com
 | :---: | :---: | :---: |
 | ![EN Page 3](previews/en_page3_map_temp.png) | ![EN Page 4 Storm](previews/en_page4_storm_active.png) | ![EN Settings](previews/en_settings_menu.png) |
 
-| Interactive District Picker (EN) | 2-QR Wi-Fi Setup (EN) | Standby Shutdown (EN) |
+| Interactive District Picker (EN) | 2-QR Wi-Fi Setup (EN) | ⑤ Sunrise & Sunset (EN Daytime) |
 | :---: | :---: | :---: |
-| ![EN Picker](previews/en_district_picker.png) | ![EN Wi-Fi QR](previews/en_wifi_portal.png) | ![EN Shutdown](previews/en_shutdown.png) |
+| ![EN Picker](previews/en_district_picker.png) | ![EN Wi-Fi QR](previews/en_wifi_portal.png) | ![EN Page 5 Day](previews/en_page5_sun_day.png) |
+
+| ⑤ Sunrise & Sunset (EN Night) | ⑤ Tomorrow (`OK` Toggle, EN) | Standby Shutdown (EN) |
+| :---: | :---: | :---: |
+| ![EN Page 5 Night](previews/en_page5_sun_night.png) | ![EN Page 5 Tomorrow](previews/en_page5_sun_tomorrow.png) | ![EN Shutdown](previews/en_shutdown.png) |
 
 ---
 
@@ -68,8 +78,8 @@ All screenshots below are rendered directly by the firmware's C++17 engine (`com
 | Subsystem | Implementation | Files |
 | :--- | :--- | :--- |
 | **SSD2683 4.2" EPD** | Official MIT-licensed 400×300 1bpp full/partial refresh driver (`PWR=GPIO6, BUSY=8, RST=9, DC=10, CS=11, SCK=12, MOSI=13`), rail powered off when idle | `components/zectrix_epd/include/zectrix_epd.h`, `components/zectrix_epd/zectrix_epd.cc` |
-| **Board & Power Latch** | Immediate `GPIO17` battery latch, active-low `UP (39)` / `DOWN (18)` / `OK (0)`, Battery ADC (`GPIO4`), Charger (`GPIO1/2`), Green LED (`GPIO3`), PCF8563 RTC (`0x51`) | `components/zectrix_board/zectrix_board.cc`, `components/zectrix_board/include/zectrix_board_config.h` |
-| **HKO Open Data Client** | HTTPS client (Mozilla Root CA bundle) fetching `rhrread`, `flw`, `fnd`, `warnsum`, `warningInfo`, and `swt` (`lang=tc` or `lang=en`, synced to active UI language) | `main/hko_client.cc`, `components/hk_weather_ui/hk_weather_parser.cc` |
+| **Board & Power Latch** | Immediate `GPIO17` battery latch, ESP32-S3 Light Sleep + 3-button GPIO wakeup (`UP 39` / `DOWN 18` / `OK 0`), unused rail shutdown (`GPIO42/21/46`), Battery ADC (`GPIO4`), Charger (`GPIO1/2`), Green LED (`GPIO3`), PCF8563 RTC (`0x51`) | `components/zectrix_board/zectrix_board.cc`, `components/zectrix_board/include/zectrix_board_config.h` |
+| **HKO Open Data Client** | Persistent Keep-Alive HTTPS client (Mozilla Root CA bundle, `24 KB` main stack) fetching `rhrread`, `flw`, `fnd`, `warnsum`, `warningInfo`, `swt` (`lang=tc` / `lang=en`), plus daily `SRS` sunrise/transit/sunset (with offline NOAA HK fallback); Wi-Fi stops immediately after sync | `main/hko_client.cc`, `components/hk_weather_ui/hk_weather_parser.cc` |
 | **21 HKO Warning Signals** | Official monochrome emblems (`TC1`–`TC10`, `WRAINA/R/B`, `WTS`, `WMSGNL`, `WFNTSA`, `WL`, `WFIREY/R`, `WHOT`, `WCOLD`, `WFROST`, `WTMW`), priority sorting, 5-min storm-adaptive polling, LED alerts, auto-jump | `components/hk_weather_ui/hk_icons.cc`, `components/hk_weather_ui/hk_dashboard_ui.cc`, `main/app_main.cc` |
 | **Hong Kong Vector Map** | Simplified WGS84 HK coastline & islands + 27 HKO temperature stations mapped to 18 districts | `components/hk_weather_ui/hk_map_data.cc` |
 | **Traditional Chinese Fonts** | 5,568 `PingFangHK` glyphs (`12/14/16 px` + `42 px` numerals, ~670 KB in flash via `EMBED_FILES`), including HK place chars (`鱲`, `滘`, `鰂`, `筲`) | `tools/generate_hk_fonts.py`, `main/assets/*.zfont`, `components/hk_weather_ui/hk_canvas.cc` |
@@ -81,12 +91,13 @@ All screenshots below are rendered directly by the firmware's C++17 engine (`com
 
 - **Toolchain:** ESP-IDF `v5.4.1`, `xtensa-esp32s3-elf-g++` (`GCC 14.2.0`), C++17 (`-fno-exceptions`), zero warnings across all project sources.
 - **Host Unit Tests:** `clang++ -O2 -std=c++17 -fno-exceptions -fno-rtti -Wall -Wextra -Werror` passed live HKO (`lang=tc` & `lang=en`), Red Rainstorm, and Typhoon No. 8 NE + Black Rainstorm test scenarios (`tools/host_preview.cc`).
-- **Compiled Binaries:**
-  - `release/zectrix-note4-hk-weather-merged.bin` — **`1,966,784` bytes (`0x1e02c0`)**, flashable directly at `0x0` (tracked in Git & published in Release `v1.0.0`)
-  - Local `idf.py build` outputs (`build/` is gitignored): `zectrix_hk_weather.bin` (`1,901,248` B, `64%` free in 5 MB `factory` partition), `bootloader.bin` (`21,088` B, `36%` free), `partition-table.bin` (`3,072` B)
+- **Compiled Binaries (`v2.0.0`):**
+  - `release/zectrix-note4-hk-weather-merged.bin` — **`1,995,488` bytes (`0x1e72e0`)**, flashable directly at `0x0` (tracked in Git & published in Release `v2.0.0`)
+  - Local `idf.py build` outputs (`build/` is gitignored): `zectrix_hk_weather.bin` (`1,929,952` B, `63%` free in 5 MB `factory` partition), `bootloader.bin` (`21,088` B, `36%` free), `partition-table.bin` (`3,072` B)
 - **Memory Footprint (`idf.py size`):**
-  - Flash Code (`.text`): `794,866` B
-  - Flash Data (`.rodata` including `.zfont` assets & Mozilla CRT bundle): `920,764` B
-  - Internal DIRAM: `151,859` B used (`44.43%`), **`189,901` B free** + **8 MB Octal PSRAM**
+  - Flash Code (`.text`): `857,834` B
+  - Flash Data (`.rodata` including `.zfont` assets & Mozilla CRT bundle): `939,560` B
+  - Internal DIRAM: `152,707` B used (`44.68%`), **`189,053` B free** + **8 MB Octal PSRAM**
+  - Active CPU: **`80 MHz`** · Main stack: **`24 KB`** · System event stack: **`4 KB`**
 
 See [FLASHING_GUIDE.md](FLASHING_GUIDE.md) for flashing commands and checksums, and [HKO_WARNING_SIGNALS.md](HKO_WARNING_SIGNALS.md) for the complete warning signal specification.

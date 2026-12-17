@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <memory>
+#include <vector>
 
 namespace hk_qr {
 
@@ -292,7 +294,8 @@ bool EncodeText(const char* text, QrMatrix* out) {
     const int sz = spec->size;
     out->size = sz;
     std::memset(out->modules, 0, sizeof(out->modules));
-    uint8_t is_func[QrMatrix::kMaxDim * QrMatrix::kMaxDim] = {};
+    std::vector<uint8_t> is_func_vec(QrMatrix::kMaxDim * QrMatrix::kMaxDim, 0);
+    uint8_t* is_func = is_func_vec.data();
 
     // Timing patterns
     for (int i = 0; i < sz; ++i) {
@@ -352,8 +355,9 @@ bool EncodeText(const char* text, QrMatrix* out) {
 
 int DrawQrCode(HkCanvas& c, int cx, int cy, const char* text, int module_px,
                int quiet_modules) {
-    QrMatrix qr;
-    if (!EncodeText(text, &qr) || module_px <= 0) return 0;
+    auto qr_ptr = std::make_unique<QrMatrix>();
+    if (!EncodeText(text, qr_ptr.get()) || module_px <= 0) return 0;
+    const QrMatrix& qr = *qr_ptr;
 
     const int qm = std::max(2, quiet_modules);
     const int inner_px = qr.size * module_px;

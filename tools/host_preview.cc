@@ -152,13 +152,47 @@ int main(int argc, char** argv) {
                 live.forecast[0].date_short.c_str(),
                 live.forecast[0].min_temp, live.forecast[0].max_temp);
 
-    // Test circular page order: ① -> ② -> ③ -> ④ -> ①
+    // Test circular page order: ① -> ② -> ③ -> ④ -> ⑤ -> ①
     HkPage p = HkPage::kLocalWeather;
     p = NextHkPage(p); assert(p == HkPage::kNineDayForecast);
     p = NextHkPage(p); assert(p == HkPage::kDistrictMap);
     p = NextHkPage(p); assert(p == HkPage::kHeavyRainThunder);
+    p = NextHkPage(p); assert(p == HkPage::kSunTimes);
     p = NextHkPage(p); assert(p == HkPage::kLocalWeather);
-    p = PrevHkPage(p); assert(p == HkPage::kHeavyRainThunder);
+    p = PrevHkPage(p); assert(p == HkPage::kSunTimes);
+
+    // Test HKO Open Data SRS JSON parsing & NOAA Hong Kong astronomical fallback
+    const std::string srs_today_json = R"({
+      "fields": ["YYYY-MM-DD", "RISE", "TRAN.", "SET"],
+      "data": [["2026-12-05", "06:49", "12:14", "17:39"]]
+    })";
+    const std::string srs_tom_json = R"({
+      "fields": ["YYYY-MM-DD", "RISE", "TRAN.", "SET"],
+      "data": [["2026-12-06", "06:50", "12:15", "17:39"]]
+    })";
+    assert(hk_weather::ParseSrsJson(srs_today_json, &live.sun_today));
+    assert(hk_weather::ParseSrsJson(srs_tom_json, &live.sun_tomorrow));
+    hk_weather::FinalizeWeatherData(&live);
+    assert(live.sun_today.valid && live.sun_today.from_hko_api);
+    assert(live.sun_today.sunrise_hhmm == "06:49");
+    assert(live.sun_today.transit_hhmm == "12:14");
+    assert(live.sun_today.sunset_hhmm == "17:39");
+    assert(live.sun_today.daylight_min == 650);
+    assert(live.sun_tomorrow.daylight_min == 649);
+    assert(live.sun_tomorrow.daylight_delta_min == -1);
+    assert(live.sun_today.max_altitude_deg > 44.0f && live.sun_today.max_altitude_deg < 47.0f);
+
+    // Verify calendar rollover & offline NOAA calculation
+    int ny = 0, nm = 0, nd = 0;
+    hk_weather::OffsetCalendarDate(2026, 12, 31, 1, &ny, &nm, &nd);
+    assert(ny == 2027 && nm == 1 && nd == 1);
+    HkSunDay solstice;
+    hk_weather::ComputeHkSunDay(2026, 6, 21, &solstice);
+    assert(solstice.valid && !solstice.from_hko_api);
+    assert(solstice.daylight_min > 800 && solstice.max_altitude_deg > 87.0f);
+    std::printf("SUN TIMES (HKO SRS + NOAA HK) assertions PASSED! (Dec 5: %s-%s, Jun 21: %s-%s)\n",
+                live.sun_today.sunrise_hhmm.c_str(), live.sun_today.sunset_hhmm.c_str(),
+                solstice.sunrise_hhmm.c_str(), solstice.sunset_hhmm.c_str());
 
     HkDeviceStatus dev;
     dev.wifi_connected = true;
@@ -167,7 +201,10 @@ int main(int argc, char** argv) {
     dev.ip_address = "192.168.1.42";
     dev.time_valid = true;
     dev.clock_hhmm = "20:05";
-    dev.date_label = "12/03";
+    dev.date_label = "12/05";
+    dev.year = 2026;
+    dev.month = 12;
+    dev.day = 5;
     dev.battery_valid = true;
     dev.battery_percent = 86;
     dev.battery_mv = 4080;
@@ -178,7 +215,7 @@ int main(int argc, char** argv) {
     HkCanvas canvas;
     HkUiState state;
 
-    // Render all 4 live pages
+    // Render all 5 live pages
     state.current_page = HkPage::kLocalWeather;
     ui.RenderPage(canvas, live, dev, state);
     SaveCanvasPng(canvas, out_dir + "/page1_local_live.png");
@@ -201,6 +238,22 @@ int main(int argc, char** argv) {
     state.storm_detail_mode = false;
     ui.RenderPage(canvas, live, dev, state);
     SaveCanvasPng(canvas, out_dir + "/page4_storm_calm.png");
+
+    // Page 5 (TC): Daytime view (14:20), Nighttime view (20:05), and Tomorrow (+1d) toggle
+    HkDeviceStatus dev_day = dev;
+    dev_day.clock_hhmm = "14:20";
+    state.current_page = HkPage::kSunTimes;
+    state.sun_tomorrow_mode = false;
+    ui.RenderPage(canvas, live, dev_day, state);
+    SaveCanvasPng(canvas, out_dir + "/page5_sun_day.png");
+
+    ui.RenderPage(canvas, live, dev, state);
+    SaveCanvasPng(canvas, out_dir + "/page5_sun_night.png");
+
+    state.sun_tomorrow_mode = true;
+    ui.RenderPage(canvas, live, dev_day, state);
+    SaveCanvasPng(canvas, out_dir + "/page5_sun_tomorrow.png");
+    state.sun_tomorrow_mode = false;
 
     // 2. Test Severe Rainstorm & Thunderstorm Scenario (realistic HKO JSON payloads!)
     HkWeatherData storm = live;
@@ -515,6 +568,8 @@ int main(int argc, char** argv) {
     assert(hk_weather::ParseRhrreadJson(en_rhrread, &en_live));
     assert(hk_weather::ParseFlwJson(en_flw, &en_live));
     assert(hk_weather::ParseFndJson(en_fnd, &en_live));
+    assert(hk_weather::ParseSrsJson(srs_today_json, &en_live.sun_today));
+    assert(hk_weather::ParseSrsJson(srs_tom_json, &en_live.sun_tomorrow));
     hk_weather::FinalizeWeatherData(&en_live);
     for (int i = 0; i < kHkDistrictCount; ++i) {
         assert(en_live.districts[i].temp_valid);
@@ -695,6 +750,22 @@ int main(int argc, char** argv) {
     state.storm_detail_mode = false;
     ui.RenderPage(canvas, en_live, en_dev, state);
     SaveCanvasPng(canvas, out_dir + "/en_page4_storm_calm.png");
+
+    // Page 5 (EN): Daytime view (14:20), Nighttime view (20:05), and Tomorrow (+1d) toggle
+    HkDeviceStatus en_dev_day = en_dev;
+    en_dev_day.clock_hhmm = "14:20";
+    state.current_page = HkPage::kSunTimes;
+    state.sun_tomorrow_mode = false;
+    ui.RenderPage(canvas, en_live, en_dev_day, state);
+    SaveCanvasPng(canvas, out_dir + "/en_page5_sun_day.png");
+
+    ui.RenderPage(canvas, en_live, en_dev, state);
+    SaveCanvasPng(canvas, out_dir + "/en_page5_sun_night.png");
+
+    state.sun_tomorrow_mode = true;
+    ui.RenderPage(canvas, en_live, en_dev_day, state);
+    SaveCanvasPng(canvas, out_dir + "/en_page5_sun_tomorrow.png");
+    state.sun_tomorrow_mode = false;
 
     en_dev.clock_hhmm = "16:02";
     en_dev.storm_fast_poll_active = true;

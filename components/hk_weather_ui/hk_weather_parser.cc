@@ -677,6 +677,16 @@ bool ParseRhrreadJson(const std::string& json, HkWeatherData* out) {
         const std::string iso = upd->AsString();
         out->rhrread_update_time = ExtractIsoHHMM(iso);
         out->rhrread_update_date = ExtractIsoMMDD(iso);
+        if (iso.size() >= 10 && iso[4] == '-' && iso[7] == '-') {
+            const int y = std::atoi(iso.substr(0, 4).c_str());
+            const int m = std::atoi(iso.substr(5, 2).c_str());
+            const int d = std::atoi(iso.substr(8, 2).c_str());
+            if (y >= 2000 && m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+                out->rhrread_year = y;
+                out->rhrread_month = m;
+                out->rhrread_day = d;
+            }
+        }
     }
 
     if (const JsonVal* icons = root.Find("icon"); icons && icons->IsArray() && !icons->arr.empty()) {
@@ -1201,6 +1211,277 @@ void FinalizeWeatherData(HkWeatherData* data) {
         sig += "LHR";
     }
     data->warning_signature = std::move(sig);
+
+    // Ensure Page 5 (日出日落) always has valid today & tomorrow sun times.
+    int base_y = data->rhrread_year;
+    int base_m = data->rhrread_month;
+    int base_d = data->rhrread_day;
+    if (base_y < 2000 && data->forecast[0].valid && data->forecast[0].date_raw.size() >= 8) {
+        // forecast[0] is typically tomorrow or today; use it if rhrread date is absent.
+        base_y = std::atoi(data->forecast[0].date_raw.substr(0, 4).c_str());
+        base_m = std::atoi(data->forecast[0].date_raw.substr(4, 2).c_str());
+        base_d = std::atoi(data->forecast[0].date_raw.substr(6, 2).c_str());
+    }
+    if (base_y >= 2000 && base_m >= 1 && base_m <= 12 && base_d >= 1 && base_d <= 31) {
+        if (!data->sun_today.valid) {
+            ComputeHkSunDay(base_y, base_m, base_d, &data->sun_today);
+        }
+        int ty = 0, tm = 0, td = 0;
+        OffsetCalendarDate(data->sun_today.year, data->sun_today.month,
+                           data->sun_today.day, 1, &ty, &tm, &td);
+        if (!data->sun_tomorrow.valid ||
+            data->sun_tomorrow.year != ty ||
+            data->sun_tomorrow.month != tm ||
+            data->sun_tomorrow.day != td) {
+            ComputeHkSunDay(ty, tm, td, &data->sun_tomorrow);
+        }
+        if (data->sun_today.valid && data->sun_tomorrow.valid) {
+            data->sun_tomorrow.daylight_delta_min =
+                data->sun_tomorrow.daylight_min - data->sun_today.daylight_min;
+        }
+    }
+}
+
+namespace {
+
+bool IsLeapYear(int y) {
+    return (y % 4 == 0 && (y % 100 != 0 || y % 400 == 0));
+}
+
+int DaysInMonth(int y, int m) {
+    static constexpr int kDays[13] = {0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    if (m < 1 || m > 12) return 30;
+    if (m == 2 && IsLeapYear(y)) return 29;
+    return kDays[m];
+}
+
+int DayOfYear(int y, int m, int d) {
+    int n = d;
+    for (int i = 1; i < m; ++i) n += DaysInMonth(y, i);
+    return n;
+}
+
+std::string FormatMinutesHHMM(int mins) {
+    int m = mins % 1440;
+    if (m < 0) m += 1440;
+    const unsigned um = static_cast<unsigned>(m);
+    char buf[16];
+    std::snprintf(buf, sizeof(buf), "%02u:%02u", (um / 60U) % 24U, um % 60U);
+    return buf;
+}
+
+void ComputeHkSunCore(int year, int month, int day, HkSunDay* out) {
+    // Hong Kong Observatory Headquarters: 22.3019° N, 114.1742° E, UTC+8
+    constexpr double kPi = 3.14159265358979323846;
+    constexpr double kDegToRad = kPi / 180.0;
+    constexpr double kRadToDeg = 180.0 / kPi;
+    constexpr double kLatDeg = 22.3019;
+    constexpr double kLonDeg = 114.1742;
+    constexpr double kTzHours = 8.0;
+
+    const double days_in_yr = IsLeapYear(year) ? 366.0 : 365.0;
+    const int n = DayOfYear(year, month, day);
+    const double gamma = (2.0 * kPi / days_in_yr) * (static_cast<double>(n) - 1.0);
+
+    const double eqtime = 229.18 * (0.000075 +
+                                    0.001868 * std::cos(gamma) -
+                                    0.032077 * std::sin(gamma) -
+                                    0.014615 * std::cos(2.0 * gamma) -
+                                    0.040849 * std::sin(2.0 * gamma));
+
+    const double decl = 0.006918 -
+                        0.399912 * std::cos(gamma) +
+                        0.070257 * std::sin(gamma) -
+                        0.006758 * std::cos(2.0 * gamma) +
+                        0.000907 * std::sin(2.0 * gamma) -
+                        0.002697 * std::cos(3.0 * gamma) +
+                        0.001480 * std::sin(3.0 * gamma);
+
+    const double lat_r = kLatDeg * kDegToRad;
+    auto calc_ha_deg = [&](double zenith_deg) -> double {
+        double cos_ha = (std::cos(zenith_deg * kDegToRad) /
+                         (std::cos(lat_r) * std::cos(decl))) -
+                        std::tan(lat_r) * std::tan(decl);
+        cos_ha = std::clamp(cos_ha, -1.0, 1.0);
+        return std::acos(cos_ha) * kRadToDeg;
+    };
+
+    const double snoon = 720.0 - 4.0 * kLonDeg - eqtime + kTzHours * 60.0;
+    const double ha_sun = calc_ha_deg(90.833);
+    const double ha_civ = calc_ha_deg(96.0);
+
+    const double sin_alt = std::clamp(
+        std::sin(lat_r) * std::sin(decl) + std::cos(lat_r) * std::cos(decl),
+        -1.0, 1.0);
+
+    out->valid = true;
+    out->from_hko_api = false;
+    out->year = year;
+    out->month = month;
+    out->day = day;
+
+    char iso[32];
+    std::snprintf(iso, sizeof(iso), "%04d-%02d-%02d", year, month, day);
+    out->date_iso = iso;
+    char sh[24];
+    std::snprintf(sh, sizeof(sh), "%02d/%02d", month, day);
+    out->date_short = sh;
+
+    out->dawn_min = static_cast<int>(std::lround(snoon - 4.0 * ha_civ));
+    out->sunrise_min = static_cast<int>(std::lround(snoon - 4.0 * ha_sun));
+    out->transit_min = static_cast<int>(std::lround(snoon));
+    out->sunset_min = static_cast<int>(std::lround(snoon + 4.0 * ha_sun));
+    out->dusk_min = static_cast<int>(std::lround(snoon + 4.0 * ha_civ));
+    out->daylight_min = std::max(0, out->sunset_min - out->sunrise_min);
+
+    out->dawn_hhmm = FormatMinutesHHMM(out->dawn_min);
+    out->sunrise_hhmm = FormatMinutesHHMM(out->sunrise_min);
+    out->transit_hhmm = FormatMinutesHHMM(out->transit_min);
+    out->sunset_hhmm = FormatMinutesHHMM(out->sunset_min);
+    out->dusk_hhmm = FormatMinutesHHMM(out->dusk_min);
+
+    out->max_altitude_deg = static_cast<float>(std::asin(sin_alt) * kRadToDeg);
+    out->solar_decl_rad = static_cast<float>(decl);
+}
+
+bool ParseIsoDateYMD(const std::string& s, int* y, int* m, int* d) {
+    if (s.size() >= 10 && s[4] == '-' && s[7] == '-') {
+        const int yy = std::atoi(s.substr(0, 4).c_str());
+        const int mm = std::atoi(s.substr(5, 2).c_str());
+        const int dd = std::atoi(s.substr(8, 2).c_str());
+        if (yy >= 1900 && mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31) {
+            *y = yy;
+            *m = mm;
+            *d = dd;
+            return true;
+        }
+    }
+    return false;
+}
+
+}  // namespace
+
+void OffsetCalendarDate(int year, int month, int day, int delta_days,
+                        int* out_y, int* out_m, int* out_d) {
+    int y = year;
+    int m = month;
+    int d = day + delta_days;
+    while (d > DaysInMonth(y, m)) {
+        d -= DaysInMonth(y, m);
+        if (++m > 12) {
+            m = 1;
+            ++y;
+        }
+    }
+    while (d < 1) {
+        if (--m < 1) {
+            m = 12;
+            --y;
+        }
+        d += DaysInMonth(y, m);
+    }
+    if (out_y) *out_y = y;
+    if (out_m) *out_m = m;
+    if (out_d) *out_d = d;
+}
+
+int ParseHHMMMinutes(const std::string& hhmm) {
+    if (hhmm.size() < 4) return -1;
+    const size_t colon = hhmm.find(':');
+    if (colon == std::string::npos || colon == 0 || colon + 2 > hhmm.size()) {
+        return -1;
+    }
+    const int hh = std::atoi(hhmm.substr(0, colon).c_str());
+    const int mm = std::atoi(hhmm.substr(colon + 1, 2).c_str());
+    if (hh < 0 || hh > 23 || mm < 0 || mm > 59) return -1;
+    return hh * 60 + mm;
+}
+
+void ComputeHkSunDay(int year, int month, int day, HkSunDay* out) {
+    if (!out || year < 1900 || month < 1 || month > 12 || day < 1 || day > 31) return;
+    ComputeHkSunCore(year, month, day, out);
+
+    int py = 0, pm = 0, pd = 0;
+    OffsetCalendarDate(year, month, day, -1, &py, &pm, &pd);
+    HkSunDay prev;
+    ComputeHkSunCore(py, pm, pd, &prev);
+    out->daylight_delta_min = out->daylight_min - prev.daylight_min;
+}
+
+bool ParseSrsJson(const std::string& json, HkSunDay* out) {
+    if (!out) return false;
+    JsonVal root;
+    if (!JsonParser(json).Parse(&root) || !root.IsObject()) {
+        return false;
+    }
+
+    int date_col = 0;
+    int rise_col = 1;
+    int tran_col = 2;
+    int set_col = 3;
+
+    if (const JsonVal* fields = root.Find("fields"); fields && fields->IsArray()) {
+        for (size_t i = 0; i < fields->arr.size(); ++i) {
+            const std::string f = ToLowerAscii(fields->arr[i].AsString());
+            if (f.find("date") != std::string::npos || f.find("yyyy") != std::string::npos ||
+                f.find("日期") != std::string::npos) {
+                date_col = static_cast<int>(i);
+            } else if (f.find("rise") != std::string::npos || f.find("日出") != std::string::npos) {
+                rise_col = static_cast<int>(i);
+            } else if (f.find("tran") != std::string::npos || f.find("中天") != std::string::npos) {
+                tran_col = static_cast<int>(i);
+            } else if (f.find("set") != std::string::npos || f.find("日落") != std::string::npos) {
+                set_col = static_cast<int>(i);
+            }
+        }
+    }
+
+    const JsonVal* data_arr = root.Find("data");
+    if (!data_arr || !data_arr->IsArray() || data_arr->arr.empty()) {
+        return false;
+    }
+
+    for (const auto& row : data_arr->arr) {
+        if (!row.IsArray()) continue;
+        const int max_col = std::max({date_col, rise_col, tran_col, set_col});
+        if (static_cast<int>(row.arr.size()) <= max_col) continue;
+
+        const std::string date_s = row.arr[date_col].AsString();
+        const std::string rise_s = row.arr[rise_col].AsString();
+        const std::string tran_s = row.arr[tran_col].AsString();
+        const std::string set_s = row.arr[set_col].AsString();
+
+        const int rise_m = ParseHHMMMinutes(rise_s);
+        const int set_m = ParseHHMMMinutes(set_s);
+        if (rise_m < 0 || set_m < 0 || set_m <= rise_m) continue;
+
+        int y = 0, m = 0, d = 0;
+        if (ParseIsoDateYMD(date_s, &y, &m, &d)) {
+            // Seed civil dawn/dusk, solar declination, max altitude, and delta via NOAA
+            ComputeHkSunDay(y, m, d, out);
+        } else {
+            out->valid = true;
+            out->date_iso = date_s;
+        }
+
+        const int tran_m = ParseHHMMMinutes(tran_s);
+        out->from_hko_api = true;
+        out->sunrise_min = rise_m;
+        out->sunrise_hhmm = FormatMinutesHHMM(rise_m);
+        out->sunset_min = set_m;
+        out->sunset_hhmm = FormatMinutesHHMM(set_m);
+        if (tran_m >= 0) {
+            out->transit_min = tran_m;
+            out->transit_hhmm = FormatMinutesHHMM(tran_m);
+        } else {
+            out->transit_min = (rise_m + set_m) / 2;
+            out->transit_hhmm = FormatMinutesHHMM(out->transit_min);
+        }
+        out->daylight_min = std::max(0, out->sunset_min - out->sunrise_min);
+        return true;
+    }
+
+    return false;
 }
 
 }  // namespace hk_weather

@@ -20,7 +20,7 @@ struct HkAppConfig {
     uint8_t home_district = 4;        // Default: 油尖旺 / Yau Tsim Mong (HKO)
     HkLanguage language = HkLanguage::kTc;
     uint16_t refresh_interval_min = 15;
-    uint16_t auto_cycle_sec = 0;
+    uint16_t auto_cycle_sec = 60;
     bool alert_auto_jump = true;
 };
 
@@ -49,7 +49,9 @@ public:
     // Hong Kong time (HKT-8): seed from PCF8563 RTC and sync via SNTP.
     void InitTimezoneAndLoadRtc(RtcPcf8563* rtc);
     bool SyncSntpAndSaveRtc(RtcPcf8563* rtc, uint32_t timeout_ms = 8000);
-    bool GetLocalClock(std::string* hhmm, std::string* mmdd) const;
+    bool GetLocalClock(std::string* hhmm, std::string* mmdd,
+                       int* year = nullptr, int* month = nullptr,
+                       int* day = nullptr) const;
 
     // SoftAP web configuration portal (http://192.168.4.1) with Captive Portal DNS
     // and live nearby 2.4 GHz Wi-Fi network scanning.
