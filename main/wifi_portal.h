@@ -46,8 +46,14 @@ public:
     int GetRssi() const;
     std::string GetIpAddress() const;
 
-    // Hong Kong time (HKT-8): seed from PCF8563 RTC and sync via SNTP.
+    // Hong Kong time (HKT-8): seed/reload from quartz PCF8563 RTC and sync directly
+    // from Hong Kong Observatory (official stdtime.gov.hk SNTP + data.weather.gov.hk Date).
     void InitTimezoneAndLoadRtc(RtcPcf8563* rtc);
+    bool LoadSystemClockFromRtc(RtcPcf8563* rtc);
+    bool ApplyEpochAndSaveRtc(int64_t utc_epoch, RtcPcf8563* rtc, const char* source);
+    void StartSntpSync();
+    bool WaitSntpAndSaveRtc(RtcPcf8563* rtc, uint32_t timeout_ms = 2000);
+    void StopSntpSync();
     bool SyncSntpAndSaveRtc(RtcPcf8563* rtc, uint32_t timeout_ms = 8000);
     bool GetLocalClock(std::string* hhmm, std::string* mmdd,
                        int* year = nullptr, int* month = nullptr,

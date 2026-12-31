@@ -1027,4 +1027,62 @@ void DrawHkoWarningIcon(HkCanvas& c, int x, int y, int size,
     DrawWarningTriangle(c, cx, cy, s - 8, fg);
 }
 
+void DrawMoonPhaseIcon(HkCanvas& c, int cx, int cy, int r, float phase_01) {
+    if (r < 4) return;
+    double p = std::fmod(static_cast<double>(phase_01), 1.0);
+    if (p < 0.0) p += 1.0;
+
+    constexpr double kTwoPi = 6.2831853071795864769;
+    const bool waxing = (p < 0.5);
+    const double cos_p = std::cos(kTwoPi * p);
+    const double r_f = static_cast<double>(r);
+
+    // Paint spherical lunar terminator pixel-by-pixel for crisp Northern Hemisphere phase art.
+    for (int dy = -r; dy <= r; ++dy) {
+        const double dy_f = static_cast<double>(dy);
+        const double rem = r_f * r_f - dy_f * dy_f;
+        if (rem < 0.0) continue;
+        const double half_w = std::sqrt(rem);
+        const double term_x = waxing ? (half_w * cos_p) : (-half_w * cos_p);
+        const int x_lo = static_cast<int>(std::ceil(-half_w));
+        const int x_hi = static_cast<int>(std::floor(half_w));
+        for (int dx = x_lo; dx <= x_hi; ++dx) {
+            const double dx_f = static_cast<double>(dx);
+            const bool lit = waxing ? (dx_f >= term_x) : (dx_f <= term_x);
+            c.Pixel(cx + dx, cy + dy, !lit);
+        }
+    }
+
+    // Crisp outer lunar limb ring so both Full Moon & New Moon read sharply on E-Paper
+    c.Circle(cx, cy, r, true);
+}
+
+void DrawCycloneMarker(HkCanvas& c, int cx, int cy, int r) {
+    if (r < 3) r = 3;
+    // White halo so the typhoon eye pops sharply over coastlines & range rings
+    c.FillCircle(cx, cy, r + 2, false);
+    c.FillCircle(cx, cy, r, true);
+    if (r >= 5) {
+        c.FillCircle(cx, cy, 1, false);  // Crisp eye of the storm
+    }
+    // Two authentic Northern-Hemisphere counter-clockwise spiral arms
+    c.Line(cx, cy - r, cx + r + 1, cy - r - 1, true);
+    c.Line(cx + 1, cy - r + 1, cx + r + 1, cy - r, true);
+    c.Line(cx, cy + r, cx - r - 1, cy + r + 1, true);
+    c.Line(cx - 1, cy + r - 1, cx - r - 1, cy + r, true);
+}
+
+void DrawHkStarMarker(HkCanvas& c, int cx, int cy) {
+    // High-contrast haloed diamond marker for Hong Kong on the regional basin map
+    c.FillCircle(cx, cy, 5, false);
+    const HkPoint dia[4] = {
+        {cx, cy - 4},
+        {cx + 4, cy},
+        {cx, cy + 4},
+        {cx - 4, cy},
+    };
+    c.FillPolygon(dia, 4, true);
+    c.Pixel(cx, cy, false);
+}
+
 }  // namespace hk_icons

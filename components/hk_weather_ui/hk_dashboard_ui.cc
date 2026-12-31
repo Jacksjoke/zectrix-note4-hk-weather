@@ -248,40 +248,42 @@ void HkDashboardUi::DrawBottomNav(HkCanvas& c, HkPage active,
                                   const char* ok_hint, HkLanguage lang) const {
     c.HLine(0, kFooterY, HkCanvas::kWidth, true);
 
-    static constexpr const char* kTabsTc[5] = {
+    static constexpr const char* kTabsTc[6] = {
         "①本區",
         "②九天",
-        "③十八區",
-        "④大雨雷暴",
-        "⑤日出落",
+        "③實時圖",
+        "④雷暴",
+        "⑤風暴圖",
+        "⑥天文潮",
     };
-    static constexpr const char* kTabsEn[5] = {
-        "①Local",
-        "②9-Day",
-        "③18Dist",
-        "④Storm",
-        "⑤Sun",
+    static constexpr const char* kTabsEn[6] = {
+        "①Loc",
+        "②9D",
+        "③Map",
+        "④Stm",
+        "⑤Track",
+        "⑥Tide",
     };
     const char* const* tabs = (lang == HkLanguage::kEn) ? kTabsEn : kTabsTc;
 
-    int x = 4;
-    for (int i = 0; i < 5; ++i) {
+    int x = 3;
+    for (int i = 0; i < 6; ++i) {
         const bool is_active = (static_cast<int>(active) == i);
         const int tw = c.MeasureText(fonts_.f12, tabs[i]);
-        const int pill_w = tw + 6;
+        const int pill_w = tw + 4;
         if (is_active) {
             c.FillRoundRect(x, kFooterY + 2, pill_w, 15, 3, true);
-            c.DrawText(fonts_.f12, x + 3, kFooterY + 3, tabs[i], false);
+            c.DrawText(fonts_.f12, x + 2, kFooterY + 3, tabs[i], false);
         } else {
-            c.DrawText(fonts_.f12, x + 3, kFooterY + 3, tabs[i], true);
+            c.DrawText(fonts_.f12, x + 2, kFooterY + 3, tabs[i], true);
         }
         x += pill_w + 1;
-        if (i < 4) {
+        if (i < 5) {
             // Crisp compact vector chevron connector (›)
             const int cy = kFooterY + 9;
-            c.Line(x, cy - 3, x + 3, cy, true);
-            c.Line(x + 3, cy, x, cy + 3, true);
-            x += 5;
+            c.Line(x, cy - 3, x + 2, cy, true);
+            c.Line(x + 2, cy, x, cy + 3, true);
+            x += 4;
         }
     }
 
@@ -347,8 +349,11 @@ void HkDashboardUi::RenderPage(HkCanvas& c, const HkWeatherData& wx,
         case HkPage::kHeavyRainThunder:
             RenderPage4HeavyRainThunder(c, wx, dev, ui.storm_detail_mode);
             break;
-        case HkPage::kSunTimes:
-            RenderPage5SunTimes(c, wx, dev, ui.sun_tomorrow_mode);
+        case HkPage::kStormTrack:
+            RenderPage5StormTrack(c, wx, dev, ui.tc_detail_mode);
+            break;
+        case HkPage::kAstroTide:
+            RenderPage6AstroTide(c, wx, dev, ui.tide_stations_mode);
             break;
         default:
             RenderPage1Local(c, wx, dev);
@@ -896,7 +901,7 @@ void HkDashboardUi::RenderPage2NineDay(HkCanvas& c, const HkWeatherData& wx,
 }
 
 // ============================================================================
-// Page ③: 十八區溫度 (Hong Kong 18 Districts Temperature Map)
+// Page ③: 十八區實時地圖 (Hong Kong 18 Districts Live Map)
 // ============================================================================
 void HkDashboardUi::RenderPage3DistrictMap(HkCanvas& c, const HkWeatherData& wx,
                                            const HkDeviceStatus& dev,
@@ -904,8 +909,8 @@ void HkDashboardUi::RenderPage3DistrictMap(HkCanvas& c, const HkWeatherData& wx,
     const HkLanguage lang = dev.language;
     const bool en = (lang == HkLanguage::kEn);
     const char* title =
-        en ? (rainfall_mode ? "③ 18 Districts · Rain" : "③ 18 Districts · Temp")
-           : (rainfall_mode ? "③ 十八區溫度 · 60分雨量" : "③ 十八區溫度 · 實時地圖");
+        en ? (rainfall_mode ? "③ 18-Dist Live Map · Rain" : "③ 18-Dist Live Map · Temp")
+           : (rainfall_mode ? "③ 十八區實時地圖 · 60分雨量" : "③ 十八區實時地圖 · 氣溫");
     DrawHeader(c, title, dev, wx.rhrread_update_time, &wx);
 
     // --- Left: Hong Kong Coastline Map (x = 4..274, y = 27..279) ---
@@ -1646,380 +1651,1306 @@ void HkDashboardUi::RenderPage4HeavyRainThunder(HkCanvas& c,
 }
 
 // ============================================================================
-// Page ⑤: 日出日落 (One-Day Sunrise, Solar Noon & Sunset Dashboard)
+// Page ⑤: 風暴路徑圖 (Hong Kong Observatory Tropical Cyclone Track Map)
 // ============================================================================
-void HkDashboardUi::RenderPage5SunTimes(HkCanvas& c, const HkWeatherData& wx,
-                                        const HkDeviceStatus& dev,
-                                        bool tomorrow_mode) const {
+void HkDashboardUi::RenderPage5StormTrack(HkCanvas& c, const HkWeatherData& wx,
+                                          const HkDeviceStatus& dev,
+                                          bool detail_mode) const {
     const HkLanguage lang = dev.language;
     const bool en = (lang == HkLanguage::kEn);
+    const bool has_storm = !wx.tc_track.storms.empty() && wx.tc_track.storms[0].valid;
+    const HkWeatherData::TcStorm* primary = has_storm ? &wx.tc_track.storms[0] : nullptr;
 
-    // Resolve target day (Today or Tomorrow), falling back to offline RTC NOAA calc
-    HkSunDay day = tomorrow_mode ? wx.sun_tomorrow : wx.sun_today;
-    HkSunDay next_day = wx.sun_tomorrow;
-    if (!day.valid && dev.year >= 2000 && dev.month >= 1 && dev.day >= 1) {
-        int ty = dev.year, tm = dev.month, td = dev.day;
-        if (tomorrow_mode) {
-            hk_weather::OffsetCalendarDate(dev.year, dev.month, dev.day, 1, &ty, &tm, &td);
-        }
-        hk_weather::ComputeHkSunDay(ty, tm, td, &day);
-        int ny = 0, nm = 0, nd = 0;
-        hk_weather::OffsetCalendarDate(dev.year, dev.month, dev.day, 1, &ny, &nm, &nd);
-        hk_weather::ComputeHkSunDay(ny, nm, nd, &next_day);
-    }
-    if (!next_day.valid && day.valid && day.year >= 2000) {
-        int ny = 0, nm = 0, nd = 0;
-        hk_weather::OffsetCalendarDate(day.year, day.month, day.day, 1, &ny, &nm, &nd);
-        hk_weather::ComputeHkSunDay(ny, nm, nd, &next_day);
-    }
+    auto storm_name = [&](const HkWeatherData::TcStorm& st) -> std::string {
+        if (en) return !st.en_name.empty() ? st.en_name : st.tc_name;
+        return !st.tc_name.empty() ? st.tc_name : st.en_name;
+    };
 
-    std::string title;
-    if (en) {
-        title = tomorrow_mode ? "⑤ Sun · Tomorrow" : "⑤ Sunrise & Sunset";
-        if (day.valid && !day.date_short.empty()) {
-            title += " ";
-            title += day.date_short;
+    std::string header;
+    if (has_storm) {
+        if (detail_mode) {
+            header = std::string(en ? "⑤ TC Details · " : "⑤ 風暴詳情 · ") +
+                     storm_name(*primary);
+        } else {
+            header = std::string(en ? "⑤ TC Track · " : "⑤ 風暴路徑 · ") +
+                     storm_name(*primary) + " (" +
+                     hk_weather::TcIntensityShortCode(primary->current.intensity) + ")";
         }
     } else {
-        title = tomorrow_mode ? "⑤ 日出日落 · 明日" : "⑤ 日出日落";
-        if (day.valid && !day.date_short.empty()) {
-            title += " ";
-            title += day.date_short;
-        }
+        header = en ? (detail_mode ? "⑤ TC Signal Reference" : "⑤ Storm Track · W. Pacific")
+                    : (detail_mode ? "⑤ 風暴路徑 · 風球分級參考" : "⑤ 風暴路徑圖 · 西北太平洋");
     }
-    DrawHeader(c, title.c_str(), dev, wx.rhrread_update_time, &wx);
 
-    if (!day.valid) {
-        c.RoundRect(24, 92, 352, 108, 6, true);
-        c.DrawTextCentered(fonts_.f16, 200, 122,
-                           en ? "Waiting for Date & HKO Sun Data" : "等待日期及天文台日出日落資料",
-                           true);
-        c.DrawTextCentered(fonts_.f12, 200, 152,
-                           en ? "Connect Wi-Fi or sync RTC to display daily sun path"
-                              : "連線 Wi-Fi 或同步時間後即顯示當日日出日落曲線",
-                           true);
-        DrawBottomNav(c, HkPage::kSunTimes, en ? "+1d" : "明日", lang);
+    const std::string& fallback_t =
+        has_storm && !primary->bulletin_time.empty()
+            ? primary->bulletin_time
+            : (!wx.tc_track.check_time.empty() ? wx.tc_track.check_time : wx.rhrread_update_time);
+
+    if (detail_mode) {
+        // ====================================================================
+        // Mode 1: Active TC Bulletin + Coordinate Table, OR Calm HKO Signal Scale
+        // ====================================================================
+        DrawHeader(c, header.c_str(), dev, fallback_t, &wx);
+
+        if (has_storm) {
+            // Top Card: HKO Tropical Cyclone Bulletin / Summary (y = 28..122)
+            c.RoundRect(6, 28, 388, 94, 4, true);
+            c.FillRect(7, 29, 386, 16, true);
+            char b_hdr[80];
+            std::snprintf(b_hdr, sizeof(b_hdr),
+                          en ? "%s (#%s) · %s · %d km/h"
+                             : "%s (#%s) · %s · 中心風速 %d km/h",
+                          storm_name(*primary).c_str(), primary->id.c_str(),
+                          hk_weather::TcIntensityLabel(primary->current.intensity, lang),
+                          primary->current.wind_kmh);
+            c.DrawTextTruncated(fonts_.f12, 12, 30, 310, b_hdr, false);
+            if (!primary->bulletin_time.empty()) {
+                c.DrawTextRight(fonts_.f12, 388, 30, primary->bulletin_time.c_str(), false);
+            }
+
+            std::string bulletin;
+            if (!wx.flw_tc_info.empty()) {
+                bulletin = wx.flw_tc_info;
+            } else if (!wx.tc_messages.empty()) {
+                bulletin = wx.tc_messages[0];
+            } else {
+                char fb[320];
+                const char* dir = CompassDirectionLabel(primary->bearing_from_hk_deg, lang);
+                if (en) {
+                    std::snprintf(fb, sizeof(fb),
+                                  "%s %s is centered near %.1fN, %.1fE (%d km %s of HK). "
+                                  "Max sustained wind %d km/h; forecast closest approach %d km.",
+                                  hk_weather::TcIntensityLabel(primary->current.intensity, lang),
+                                  storm_name(*primary).c_str(),
+                                  primary->current.lat, primary->current.lon,
+                                  primary->dist_hk_km, dir,
+                                  primary->current.wind_kmh, primary->cpa_km);
+                } else {
+                    std::snprintf(fb, sizeof(fb),
+                                  "%s「%s」現集結於北緯 %.1f 度、東經 %.1f 度（香港%s約 %d 公里），"
+                                  "中心附近最高持續風速每小時 %d 公里，預測最近距離約 %d 公里。",
+                                  hk_weather::TcIntensityLabel(primary->current.intensity, lang),
+                                  storm_name(*primary).c_str(),
+                                  primary->current.lat, primary->current.lon,
+                                  dir, primary->dist_hk_km,
+                                  primary->current.wind_kmh, primary->cpa_km);
+                }
+                bulletin = fb;
+            }
+            c.DrawTextWrapped(fonts_.f14, 12, 49, 376, 4, 2, bulletin.c_str(), true);
+
+            // Bottom Card: Key Position & Forecast Track Table (y = 127..277)
+            c.RoundRect(6, 127, 388, 150, 4, true);
+            c.FillRect(7, 128, 386, 16, true);
+            c.DrawText(fonts_.f12, 12, 129, en ? "Time (HKT)" : "香港時間", false);
+            c.DrawText(fonts_.f12, 100, 129, en ? "Cat." : "級別", false);
+            c.DrawText(fonts_.f12, 182, 129, en ? "Wind" : "風速", false);
+            c.DrawText(fonts_.f12, 244, 129, en ? "Position" : "經緯度", false);
+            c.DrawTextRight(fonts_.f12, 388, 129, en ? "To HK" : "距港", false);
+
+            struct RowRef {
+                const HkWeatherData::TcPoint* pt;
+                bool is_now;
+            };
+            std::vector<RowRef> rows;
+            rows.push_back({&primary->current, true});
+            for (const auto& fp : primary->forecast) {
+                if (fp.is_key_fix && rows.size() < 7) {
+                    rows.push_back({&fp, false});
+                }
+            }
+
+            constexpr int kRowY0 = 148;
+            constexpr int kRowH = 18;
+            for (size_t i = 0; i < rows.size(); ++i) {
+                const int ry = kRowY0 + static_cast<int>(i) * kRowH;
+                const auto& pt = *rows[i].pt;
+                const int dist = DistanceKmFromHk(pt.lat, pt.lon);
+                const bool highlight = rows[i].is_now || (dist == primary->cpa_km && !rows[i].is_now);
+                if (rows[i].is_now) {
+                    c.FillRect(8, ry, 384, kRowH - 1, true);
+                } else if (i > 0) {
+                    c.DashedHLine(10, ry, 380, 1, 3, true);
+                }
+                const bool ink = !rows[i].is_now;
+
+                std::string tlbl = pt.time_hkt_short.empty()
+                                       ? (rows[i].is_now ? (en ? "NOW" : "現時") : "--")
+                                       : pt.time_hkt_short;
+                c.DrawTextTruncated(fonts_.f12, 12, ry + 2, 86, tlbl.c_str(), ink);
+                c.DrawTextTruncated(fonts_.f12, 100, ry + 2, 78,
+                                    hk_weather::TcIntensityLabel(pt.intensity, lang), ink);
+                char wbuf[20];
+                if (pt.wind_kmh > 0) std::snprintf(wbuf, sizeof(wbuf), "%d km/h", pt.wind_kmh);
+                else std::snprintf(wbuf, sizeof(wbuf), "--");
+                c.DrawText(fonts_.f12, 182, ry + 2, wbuf, ink);
+
+                char cbuf[28];
+                std::snprintf(cbuf, sizeof(cbuf), "%.1fN %.1fE", pt.lat, pt.lon);
+                c.DrawText(fonts_.f12, 244, ry + 2, cbuf, ink);
+
+                char dbuf[20];
+                std::snprintf(dbuf, sizeof(dbuf), highlight && !rows[i].is_now ? "*%dkm" : "%dkm", dist);
+                c.DrawTextRight(fonts_.f12, 388, ry + 2, dbuf, ink);
+            }
+        } else {
+            // Calm Season Mode 1: Basin Status + Official HKO TC Signal Scale Reference
+            c.RoundRect(6, 28, 388, 66, 4, true);
+            c.FillRect(7, 29, 386, 16, true);
+            c.DrawText(fonts_.f12, 12, 30,
+                       en ? "HKO Western Pacific & SCS Monitoring" : "香港天文台熱帶氣旋監測狀態",
+                       false);
+            c.DrawTextRight(fonts_.f12, 388, 30,
+                            wx.tc_track.checked ? (en ? "Live XML" : "已連線監察")
+                                                : (en ? "Pending" : "待同步"),
+                            false);
+            hk_icons::DrawShieldCheck(c, 14, 52, true);
+            c.DrawText(fonts_.f14, 30, 50,
+                       en ? "No tropical cyclone track issued by HKO"
+                          : "西北太平洋及南海現時沒有熱帶氣旋",
+                       true);
+            c.DrawTextTruncated(
+                fonts_.f12, 14, 72, 372,
+                en ? "Auto-tracks HKO tc_list.xml with 400 & 800 km HK alert rings"
+                   : "自動監察天文台 tc_list.xml，有熱帶氣旋即繪製實時及預測路徑",
+                true);
+
+            // Official HKO Tropical Cyclone Signal Scale (5 tiers, y = 99..277)
+            c.RoundRect(6, 99, 388, 178, 4, true);
+            c.FillRect(7, 100, 386, 16, true);
+            c.DrawText(fonts_.f12, 12, 101,
+                       en ? "Official HKO Tropical Cyclone Warning Signal Scale"
+                          : "香港天文台熱帶氣旋警告信號分級參考",
+                       false);
+
+            struct SigRow {
+                const char* code;
+                const char* tc_name;
+                const char* tc_desc;
+                const char* en_name;
+                const char* en_desc;
+            };
+            static constexpr SigRow kSigRows[5] = {
+                {"TC1",   "一號戒備", "熱帶氣旋集結香港約 800 公里內，可能影響本港",
+                          "No. 1 Standby", "TC within ~800 km of HK; may affect HK"},
+                {"TC3",   "三號強風", "本港普遍吹強風，持續風速 41–62 km/h",
+                          "No. 3 Strong",  "Strong winds expected: 41–62 km/h"},
+                {"TC8NE", "八號烈風", "本港吹烈風或暴風，持續風速 63–117 km/h",
+                          "No. 8 Gale",    "Gale or storm force: 63–117 km/h"},
+                {"TC9",   "九號增強", "烈風或暴風風力現正或將會顯著加強",
+                          "No. 9 Incr.",   "Gale/storm wind increasing significantly"},
+                {"TC10",  "十號颶風", "本港吹颶風，持續風速達 118 km/h 或以上",
+                          "No. 10 Hurr.",  "Hurricane force wind: 118+ km/h"},
+            };
+
+            constexpr int kY0 = 120;
+            constexpr int kStep = 31;
+            for (int i = 0; i < 5; ++i) {
+                const int ry = kY0 + i * kStep;
+                if (i > 0) c.DashedHLine(12, ry - 2, 376, 1, 3, true);
+                hk_icons::DrawHkoWarningIcon(c, 12, ry + 1, 24, "WTCSGNL", kSigRows[i].code);
+                c.DrawText(fonts_.f14, 42, ry + 5,
+                           en ? kSigRows[i].en_name : kSigRows[i].tc_name, true);
+                c.DrawTextTruncated(fonts_.f12, en ? 136 : 108, ry + 6,
+                                    en ? 252 : 280,
+                                    en ? kSigRows[i].en_desc : kSigRows[i].tc_desc, true);
+            }
+        }
+
+        DrawBottomNav(c, HkPage::kStormTrack, en ? "Map" : "地圖", lang);
         return;
     }
 
-    const int now_min =
-        (dev.time_valid && !dev.clock_hhmm.empty() && dev.clock_hhmm != "--:--")
-            ? hk_weather::ParseHHMMMinutes(dev.clock_hhmm)
-            : hk_weather::ParseHHMMMinutes(wx.rhrread_update_time);
-    const bool show_live_now = (!tomorrow_mode && now_min >= 0);
-    const bool is_daytime =
-        show_live_now && (now_min >= day.sunrise_min && now_min <= day.sunset_min);
+    // ========================================================================
+    // Mode 0 (Default): South China Sea / Western Pacific Storm Track Map
+    // ========================================================================
+    constexpr int kMapX = 4;
+    constexpr int kMapY = 27;
+    constexpr int kMapW = 264;
+    constexpr int kMapH = 252;
 
-    auto format_dur = [&](int mins) -> std::string {
-        const int clamped = std::max(0, mins);
-        const int h = clamped / 60;
-        const int m = clamped % 60;
-        char buf[32];
-        if (en) {
-            std::snprintf(buf, sizeof(buf), "%dh %02dm", h, m);
-        } else {
-            std::snprintf(buf, sizeof(buf), "%d小時%02d分", h, m);
+    // Auto-frame map viewport around Hong Kong + 800 km ring + active storm track
+    HkMapViewport vp;
+    vp.x = kMapX + 2;
+    vp.y = kMapY + 2;
+    vp.width = kMapW - 4;
+    vp.height = kMapH - 22;  // Reserve bottom 18 px for clean legend bar
+    vp.lon_min = 105.0f;
+    vp.lon_max = 130.5f;
+    vp.lat_min = 11.5f;
+    vp.lat_max = 28.5f;
+
+    if (has_storm) {
+        // Ensure Hong Kong + 400km/800km context + full storm past/current/forecast track fit
+        float lo_lon = 114.1742f - 6.5f;
+        float hi_lon = 114.1742f + 8.0f;
+        float lo_lat = 22.3019f - 7.5f;
+        float hi_lat = 22.3019f + 4.5f;
+
+        auto include_pt = [&](float lon, float lat) {
+            lo_lon = std::min(lo_lon, lon - 2.5f);
+            hi_lon = std::max(hi_lon, lon + 2.5f);
+            lo_lat = std::min(lo_lat, lat - 2.5f);
+            hi_lat = std::max(hi_lat, lat + 2.5f);
+        };
+        include_pt(primary->current.lon, primary->current.lat);
+        for (const auto& pt : primary->past) include_pt(pt.lon, pt.lat);
+        for (const auto& pt : primary->forecast) include_pt(pt.lon, pt.lat);
+
+        vp.lon_min = std::clamp(lo_lon, 102.0f, 110.0f);
+        vp.lon_max = std::clamp(hi_lon, 124.0f, 142.0f);
+        vp.lat_min = std::clamp(lo_lat, 6.0f, 16.0f);
+        vp.lat_max = std::clamp(hi_lat, 26.0f, 33.0f);
+    }
+
+    // 1. Draw regional coastlines FIRST (then clip cleanly outside map frame!)
+    size_t poly_count = 0;
+    const HkGeoPolygon* polys = GetScsCoastPolygons(&poly_count);
+    std::vector<HkPoint> pts;
+    for (size_t p = 0; p < poly_count; ++p) {
+        pts.resize(polys[p].count);
+        for (size_t i = 0; i < polys[p].count; ++i) {
+            ProjectGeoPoint(vp, polys[p].points[i].lon, polys[p].points[i].lat,
+                            &pts[i].x, &pts[i].y);
         }
-        return buf;
+        if (polys[p].filled) {
+            c.FillPolygon(pts.data(), pts.size(), false);
+            c.FillPolygonDither(pts.data(), pts.size(), HkDitherMode::kSparse12);
+        }
+        c.DrawPolyline(pts.data(), pts.size(), true, true);
+    }
+
+    // 2. Subtle lat/lon graticule lines (15N, 20N, 25N; 110E, 115E, 120E, 125E)
+    for (int lat_g = 10; lat_g <= 30; lat_g += 5) {
+        if (lat_g < vp.lat_min || lat_g > vp.lat_max) continue;
+        int gx0 = 0, gy0 = 0, gx1 = 0, gy1 = 0;
+        ProjectGeoPoint(vp, vp.lon_min, static_cast<float>(lat_g), &gx0, &gy0);
+        ProjectGeoPoint(vp, vp.lon_max, static_cast<float>(lat_g), &gx1, &gy1);
+        if (gy0 > kMapY + 18 && gy0 < kMapY + kMapH - 22) {
+            c.DashedHLine(kMapX + 2, gy0, kMapW - 4, 1, 7, true);
+        }
+    }
+    for (int lon_g = 105; lon_g <= 135; lon_g += 5) {
+        if (lon_g < vp.lon_min || lon_g > vp.lon_max) continue;
+        int gx0 = 0, gy0 = 0;
+        ProjectGeoPoint(vp, static_cast<float>(lon_g), vp.lat_max, &gx0, &gy0);
+        if (gx0 > kMapX + 16 && gx0 < kMapX + kMapW - 12) {
+            c.DashedVLine(gx0, kMapY + 2, kMapH - 22, 1, 7, true);
+        }
+    }
+
+    // 3. Official HKO 400 km & 800 km Alert Range Rings centered on Hong Kong
+    auto draw_range_ring = [&](double radius_km, int dash_mod, const char* lbl) {
+        constexpr double kDeg2Rad = 3.14159265358979323846 / 180.0;
+        constexpr double kHkLat = 22.3019;
+        constexpr double kHkLon = 114.1742;
+        const double dlat_deg = radius_km / 111.32;
+        const double dlon_deg = radius_km / (111.32 * std::cos(kHkLat * kDeg2Rad));
+        constexpr int kSegs = 72;
+        int prev_x = 0, prev_y = 0;
+        for (int s = 0; s <= kSegs; ++s) {
+            const double ang = (2.0 * 3.14159265358979323846 * s) / kSegs;
+            const float lat = static_cast<float>(kHkLat + dlat_deg * std::sin(ang));
+            const float lon = static_cast<float>(kHkLon + dlon_deg * std::cos(ang));
+            int px = 0, py = 0;
+            ProjectGeoPoint(vp, lon, lat, &px, &py);
+            if (s > 0 && ((s % dash_mod) != 0)) {
+                c.Line(prev_x, prev_y, px, py, true);
+            }
+            prev_x = px;
+            prev_y = py;
+        }
+        // Small crisp haloed range tag centered along open-water due-south (6 o'clock) arc
+        // Well clear of Hainan (west) and Luzon (east)!
+        int lx = 0, ly = 0;
+        ProjectGeoPoint(vp,
+                        static_cast<float>(kHkLon + dlon_deg * 0.04),
+                        static_cast<float>(kHkLat - dlat_deg * 0.99),
+                        &lx, &ly);
+        if (lx > kMapX + 24 && lx < kMapX + kMapW - 26 &&
+            ly > kMapY + 24 && ly < kMapY + kMapH - 28) {
+            const int lw = c.MeasureText(fonts_.f12, lbl);
+            c.FillRect(lx - lw / 2 - 2, ly - 6, lw + 4, 12, false);
+            c.DrawTextCentered(fonts_.f12, lx, ly - 6, lbl, true);
+        }
     };
+    draw_range_ring(800.0, 2, "800km");
+    draw_range_ring(400.0, 3, "400km");
 
-    // --- 1. Hero 24-Hour Solar Path Card (y = 28..166, h = 138) ---
-    c.RoundRect(6, 28, 388, 138, 5, true);
-
-    // Top phase status pill + live countdown + source badge
-    std::string pill_txt;
-    std::string status_txt;
-    bool pill_solid = false;
-
-    if (tomorrow_mode) {
-        pill_txt = en ? "TOMORROW" : "明日預覽";
-        const int delta_min = wx.sun_today.valid
-                                  ? (day.daylight_min - wx.sun_today.daylight_min)
-                                  : day.daylight_delta_min;
-        char buf[48];
-        if (delta_min == 0) {
-            status_txt = en ? "Same daylight as today" : "白晝時長與今日相若";
-        } else if (en) {
-            std::snprintf(buf, sizeof(buf), "Daylight %+d min vs today", delta_min);
-            status_txt = buf;
-        } else {
-            std::snprintf(buf, sizeof(buf), "白晝較今日 %+d 分鐘", delta_min);
-            status_txt = buf;
+    // 4. Regional geographic reference labels (Hainan, Taiwan, Luzon)
+    auto draw_geo_lbl = [&](float lon, float lat, const char* tc_lbl, const char* en_lbl) {
+        int lx = 0, ly = 0;
+        ProjectGeoPoint(vp, lon, lat, &lx, &ly);
+        const char* txt = en ? en_lbl : tc_lbl;
+        const int lw = c.MeasureText(fonts_.f12, txt);
+        if (lx - lw / 2 > kMapX + 4 && lx + lw / 2 < kMapX + kMapW - 4 &&
+            ly > kMapY + 22 && ly < kMapY + kMapH - 30) {
+            c.FillRect(lx - lw / 2 - 1, ly - 6, lw + 2, 12, false);
+            c.DrawTextCentered(fonts_.f12, lx, ly - 6, txt, true);
         }
-    } else if (is_daytime) {
-        pill_solid = true;
-        pill_txt = en ? "DAYLIGHT" : "白晝中";
-        const int rem = day.sunset_min - now_min;
-        const int pct = day.daylight_min > 0
-                            ? std::clamp(((now_min - day.sunrise_min) * 100) / day.daylight_min,
-                                         0, 100)
-                            : 50;
-        char buf[64];
-        if (en) {
-            std::snprintf(buf, sizeof(buf), "Sunset in %s (%d%%)",
-                          format_dur(rem).c_str(), pct);
-        } else {
-            std::snprintf(buf, sizeof(buf), "距日落 %s (%d%%)",
-                          format_dur(rem).c_str(), pct);
-        }
-        status_txt = buf;
-    } else if (show_live_now && now_min < day.sunrise_min) {
-        pill_txt = en ? "PRE-DAWN" : "日出前";
-        const int rem = day.sunrise_min - now_min;
-        status_txt = (en ? "Sunrise in " : "距日出 ") + format_dur(rem);
-    } else if (show_live_now) {
-        pill_txt = en ? "NIGHT" : "已日落";
-        if (next_day.valid && !next_day.sunrise_hhmm.empty()) {
-            status_txt = (en ? "Next sunrise " : "明日日出 ") + next_day.sunrise_hhmm;
-        } else {
-            status_txt = en ? "Below horizon" : "太陽已落於地平線下";
-        }
-    } else {
-        pill_txt = en ? "DAILY SUN" : "全日太陽";
-        status_txt = (en ? "Daylight " : "全日日照 ") + format_dur(day.daylight_min);
-    }
-
-    const int pw = c.MeasureText(fonts_.f12, pill_txt.c_str()) + 10;
-    if (pill_solid) {
-        c.FillRoundRect(12, 32, pw, 15, 3, true);
-        c.DrawText(fonts_.f12, 17, 33, pill_txt.c_str(), false);
-    } else {
-        c.RoundRect(12, 32, pw, 15, 3, true);
-        c.DrawText(fonts_.f12, 17, 33, pill_txt.c_str(), true);
-    }
-
-    const char* src_txt = day.from_hko_api
-                              ? (en ? "HKO SRS" : "香港天文台")
-                              : (en ? "HK Astron." : "香港天文推算");
-    const int src_w = c.MeasureText(fonts_.f12, src_txt);
-    c.DrawTextRight(fonts_.f12, 388, 33, src_txt, true);
-
-    const int status_x = 12 + pw + 6;
-    const int status_max_w = std::max(60, 384 - src_w - status_x);
-    c.DrawTextTruncated(fonts_.f12, status_x, 33, status_max_w, status_txt.c_str(), true);
-
-    // Solar 24-hour trajectory plot geometry
-    constexpr int kPlotX = 18;
-    constexpr int kPlotW = 364;
-    constexpr int kPlotTop = 53;
-    constexpr int kHorizonY = 116;
-    constexpr int kPlotBot = 148;
-    constexpr int kDayAmp = 44;    // Peak height above horizon (apex y = 72)
-    constexpr int kNightAmp = 24;  // Trough depth below horizon (trough y = 140)
-    constexpr double kHalfPi = 1.5707963267948966;
-
-    auto min_to_x = [&](int m) -> int {
-        return kPlotX + (std::clamp(m, 0, 1440) * kPlotW + 720) / 1440;
     };
+    draw_geo_lbl(109.8f, 19.2f, "海南", "Hainan");
+    draw_geo_lbl(121.0f, 23.8f, "台灣", "Taiwan");
+    draw_geo_lbl(121.3f, 16.0f, "呂宋", "Luzon");
 
-    const int rise_m = std::clamp(day.sunrise_min, 180, 660);
-    const int set_m = std::clamp(day.sunset_min, rise_m + 60, 1320);
-    const int noon_m = std::clamp(day.transit_min, rise_m + 30, set_m - 30);
-    const int half_am = std::max(1, noon_m - rise_m);
-    const int half_pm = std::max(1, set_m - noon_m);
-    const int night_m = std::max(1, 1440 - (set_m - rise_m));
-
-    auto sun_y_at_min = [&](double t_min) -> int {
-        if (t_min >= static_cast<double>(rise_m) && t_min <= static_cast<double>(set_m)) {
-            const double u = (t_min <= static_cast<double>(noon_m))
-                                 ? (static_cast<double>(noon_m) - t_min) / static_cast<double>(half_am)
-                                 : (t_min - static_cast<double>(noon_m)) / static_cast<double>(half_pm);
-            const double elev = std::cos(std::clamp(u, 0.0, 1.0) * kHalfPi);
-            return kHorizonY - static_cast<int>(std::lround(elev * static_cast<double>(kDayAmp)));
-        }
-        // Continuous night arch dipping smoothly to solar midnight below horizon
-        double dist_from_edge = 0.0;
-        if (t_min < static_cast<double>(rise_m)) {
-            dist_from_edge = static_cast<double>(rise_m) - t_min;
-        } else {
-            dist_from_edge = t_min - static_cast<double>(set_m);
-        }
-        const double half_night = 0.5 * static_cast<double>(night_m);
-        const double u = std::clamp(dist_from_edge / std::max(1.0, half_night), 0.0, 1.0);
-        const double dip = std::sin(u * kHalfPi);
-        return kHorizonY + static_cast<int>(std::lround(dip * static_cast<double>(kNightAmp)));
-    };
-
-    // Subtle below-horizon night zone shading
-    c.FillDitherRect(kPlotX, kHorizonY + 1, kPlotW, kPlotBot - kHorizonY, HkDitherMode::kSparse12);
-
-    // Subtle vertical time guide gridlines at 06:00, 12:00, 18:00
-    for (int h = 6; h <= 18; h += 6) {
-        const int gx = min_to_x(h * 60);
-        c.DashedVLine(gx, kPlotTop + 4, kPlotBot - kPlotTop - 4, 2, 3, true);
+    // 5. Compute Hong Kong marker & collision-aware pill placement (drawn cleanly over track lines)
+    int hk_x = 0, hk_y = 0;
+    ProjectGeoPoint(vp, 114.1742f, 22.3019f, &hk_x, &hk_y);
+    const char* hk_lbl = en ? "HK" : "香港";
+    const int hk_hw = c.MeasureText(fonts_.f12, hk_lbl);
+    bool nw_occupied = false;
+    if (has_storm) {
+        auto check_nw = [&](float lon, float lat) {
+            int px = 0, py = 0;
+            ProjectGeoPoint(vp, lon, lat, &px, &py);
+            if (px >= hk_x - hk_hw - 26 && px <= hk_x + 4 &&
+                py >= hk_y - 26 && py <= hk_y + 8) {
+                nw_occupied = true;
+            }
+        };
+        check_nw(primary->current.lon, primary->current.lat);
+        for (const auto& pt : primary->forecast) check_nw(pt.lon, pt.lat);
     }
+    const int hk_pill_w = hk_hw + 6;
+    const int hk_pill_h = 13;
+    const int hk_pill_x = nw_occupied ? (hk_x + 7) : (hk_x - hk_hw - 10);
+    const int hk_pill_y = hk_y - 16;
 
-    const int x_dawn = min_to_x(day.dawn_min);
-    const int x_rise = min_to_x(rise_m);
-    const int x_noon = min_to_x(noon_m);
-    const int x_set = min_to_x(set_m);
-    const int x_dusk = min_to_x(day.dusk_min);
-
-    // Compute exact curve y for every horizontal pixel column [0..kPlotW] on heap
-    std::vector<int> curve_y(kPlotW + 1, kHorizonY);
-    for (int dx = 0; dx <= kPlotW; ++dx) {
-        const double t_min = (static_cast<double>(dx) * 1440.0) / static_cast<double>(kPlotW);
-        curve_y[dx] = sun_y_at_min(t_min);
-    }
-
-    // Airy diagonal-hatched shading under daylight dome:
-    // Today mode: hatches elapsed daylight (sunrise -> now, or full dome after sunset)
-    // Tomorrow mode: hatches full daylight dome
-    int shade_end_x = x_set;
-    if (show_live_now) {
-        if (now_min < rise_m) {
-            shade_end_x = x_rise;
-        } else if (now_min < set_m) {
-            shade_end_x = min_to_x(now_min);
-        } else {
-            shade_end_x = x_set;
-        }
-    }
-    for (int px = x_rise; px <= shade_end_x; ++px) {
-        const int cy = curve_y[px - kPlotX];
-        if (cy < kHorizonY) {
-            for (int py = cy + 1; py < kHorizonY; ++py) {
-                if (((px + py) % 6) == 0) {
+    // 6. Plot active Tropical Cyclone track(s): Past (solid) -> Now (cyclone) -> Forecast (dashed)
+    auto draw_storm_track = [&](const HkWeatherData::TcStorm& st, bool is_primary) {
+        auto draw_thick_seg = [&](int x0, int y0, int x1, int y1, bool dashed) {
+            if (!dashed) {
+                c.ThickLine(x0, y0, x1, y1, is_primary ? 2 : 1, true);
+                return;
+            }
+            const int dx = x1 - x0;
+            const int dy = y1 - y0;
+            const int steps = std::max(1, static_cast<int>(std::hypot(dx, dy)));
+            for (int i = 0; i <= steps; ++i) {
+                if ((i % 7) < 4) {
+                    const int px = x0 + (dx * i) / steps;
+                    const int py = y0 + (dy * i) / steps;
                     c.Pixel(px, py, true);
+                    if (is_primary) {
+                        c.Pixel(px + 1, py, true);
+                        c.Pixel(px, py + 1, true);
+                    }
                 }
+            }
+        };
+
+        // Past track polyline -> current
+        int cur_x = 0, cur_y = 0;
+        ProjectGeoPoint(vp, st.current.lon, st.current.lat, &cur_x, &cur_y);
+
+        if (!st.past.empty()) {
+            int px0 = 0, py0 = 0;
+            ProjectGeoPoint(vp, st.past[0].lon, st.past[0].lat, &px0, &py0);
+            for (size_t i = 1; i < st.past.size(); ++i) {
+                int px1 = 0, py1 = 0;
+                ProjectGeoPoint(vp, st.past[i].lon, st.past[i].lat, &px1, &py1);
+                draw_thick_seg(px0, py0, px1, py1, false);
+                px0 = px1;
+                py0 = py1;
+            }
+            draw_thick_seg(px0, py0, cur_x, cur_y, false);
+        }
+
+        // Forecast track dashed polyline from current -> forecast points
+        if (!st.forecast.empty()) {
+            int fx0 = cur_x, fy0 = cur_y;
+            for (size_t i = 0; i < st.forecast.size(); ++i) {
+                int fx1 = 0, fy1 = 0;
+                ProjectGeoPoint(vp, st.forecast[i].lon, st.forecast[i].lat, &fx1, &fy1);
+                draw_thick_seg(fx0, fy0, fx1, fy1, true);
+                fx0 = fx1;
+                fy0 = fy1;
+            }
+        }
+
+        // Key past markers (small solid dots)
+        for (const auto& pt : st.past) {
+            if (!pt.is_key_fix) continue;
+            int px = 0, py = 0;
+            ProjectGeoPoint(vp, pt.lon, pt.lat, &px, &py);
+            c.FillCircle(px, py, 3, false);
+            c.FillCircle(px, py, 2, true);
+        }
+
+        // Key forecast markers (crisp hollow white circles + non-overlapping unique day tag)
+        int last_lbl_x = -999, last_lbl_y = -999;
+        std::string last_day_lbl;
+        for (const auto& fp : st.forecast) {
+            if (!fp.is_key_fix) continue;
+            int fx = 0, fy = 0;
+            ProjectGeoPoint(vp, fp.lon, fp.lat, &fx, &fy);
+            c.FillCircle(fx, fy, 4, false);
+            c.Circle(fx, fy, 3, true);
+            c.FillCircle(fx, fy, 2, false);
+            if (is_primary && !fp.day_label.empty() && fp.day_label != last_day_lbl &&
+                (std::abs(fx - last_lbl_x) >= 24 || std::abs(fy - last_lbl_y) >= 14)) {
+                std::string dl = en ? (fp.day_label + "d") : (fp.day_label + "日");
+                const int dw = c.MeasureText(fonts_.f12, dl.c_str());
+                // Keep clear of left latitude labels ("25N" etc. occupy kMapX+4..kMapX+26)
+                const int tx = std::clamp(fx - dw / 2, kMapX + 29, kMapX + kMapW - dw - 6);
+                int ty = fy - 17;
+                // Avoid colliding with the HK pill; if above overlaps HK pill, flip cleanly below circle
+                const bool hits_hk =
+                    (tx < hk_pill_x + hk_pill_w + 2 && tx + dw + 2 > hk_pill_x - 2 &&
+                     ty < hk_pill_y + hk_pill_h + 2 && ty + 12 > hk_pill_y - 2);
+                if (hits_hk || ty < kMapY + 22) {
+                    ty = fy + 6;
+                }
+                ty = std::clamp(ty, kMapY + 22, kMapY + kMapH - 32);
+                c.FillRect(tx - 1, ty, dw + 2, 12, false);
+                c.DrawText(fonts_.f12, tx, ty, dl.c_str(), true);
+                last_lbl_x = fx;
+                last_lbl_y = fy;
+                last_day_lbl = fp.day_label;
+            }
+        }
+
+        // Current typhoon spiral eye on top
+        hk_icons::DrawCycloneMarker(c, cur_x, cur_y, is_primary ? 5 : 4);
+    };
+
+    if (has_storm) {
+        // Draw secondary storm first (if any), then primary storm on top
+        for (size_t i = wx.tc_track.storms.size(); i > 0; --i) {
+            if (wx.tc_track.storms[i - 1].valid) {
+                draw_storm_track(wx.tc_track.storms[i - 1], (i - 1) == 0);
             }
         }
     }
 
-    // Crisp horizon line + tiny civil twilight ticks at dawn & dusk
-    c.HLine(kPlotX, kHorizonY, kPlotW + 1, true);
-    if (x_dawn > kPlotX && x_dawn < x_rise) {
-        c.VLine(x_dawn, kHorizonY - 2, 5, true);
-    }
-    if (x_dusk > x_set && x_dusk < kPlotX + kPlotW) {
-        c.VLine(x_dusk, kHorizonY - 2, 5, true);
-    }
+    // Draw Hong Kong star + haloed pill cleanly on top of coastlines/track lines
+    hk_icons::DrawHkStarMarker(c, hk_x, hk_y);
+    c.FillRoundRect(hk_pill_x - 1, hk_pill_y - 1, hk_pill_w + 2, hk_pill_h + 2, 3, false);
+    c.FillRoundRect(hk_pill_x, hk_pill_y, hk_pill_w, hk_pill_h, 2, true);
+    c.DrawText(fonts_.f12, hk_pill_x + 3, hk_pill_y + 1, hk_lbl, false);
 
-    // Draw 24-hour sun trajectory curve:
-    // Bold 2px solid arc above horizon, crisp dashed 1px curve below horizon
-    for (int dx = 0; dx < kPlotW; ++dx) {
-        const int x0 = kPlotX + dx;
-        const int x1 = x0 + 1;
-        const int y0 = curve_y[dx];
-        const int y1 = curve_y[dx + 1];
-        if (y0 <= kHorizonY && y1 <= kHorizonY) {
-            c.Line(x0, y0, x1, y1, true);
-            c.Line(x0, y0 + 1, x1, y1 + 1, true);
-        } else if ((dx % 4) < 2) {
-            c.Line(x0, y0, x1, y1, true);
+    // 7. Cleanly clip everything outside the Left Map bounding rectangle before overlays!
+    c.FillRect(0, 0, HkCanvas::kWidth, kMapY, false);
+    c.FillRect(0, kMapY, kMapX, kMapH, false);
+    c.FillRect(kMapX + kMapW, kMapY, HkCanvas::kWidth - (kMapX + kMapW), kMapH, false);
+    c.FillRect(0, kMapY + kMapH, HkCanvas::kWidth, HkCanvas::kHeight - (kMapY + kMapH), false);
+
+    // Map border, header chip, compass rose, and bottom legend bar
+    c.RoundRect(kMapX, kMapY, kMapW, kMapH, 4, true);
+    const char* map_chip = en ? "W. Pacific · S. China Sea" : "西北太平洋 · 南海";
+    const int chip_w = std::max(108, c.MeasureText(fonts_.f12, map_chip) + 12);
+    c.FillRoundRect(kMapX + 5, kMapY + 4, chip_w, 15, 3, true);
+    c.DrawTextCentered(fonts_.f12, kMapX + 5 + chip_w / 2, kMapY + 5, map_chip, false);
+    hk_icons::DrawCompassRose(c, kMapX + kMapW - 14, kMapY + 18);
+
+    // Crisp lat/lon coordinate labels tucked inside left/bottom edges
+    for (int lat_g = 15; lat_g <= 25; lat_g += 5) {
+        if (lat_g < vp.lat_min + 1.0f || lat_g > vp.lat_max - 1.0f) continue;
+        int gx = 0, gy = 0;
+        ProjectGeoPoint(vp, vp.lon_min, static_cast<float>(lat_g), &gx, &gy);
+        if (gy > kMapY + 24 && gy < kMapY + kMapH - 26) {
+            char lb[8];
+            std::snprintf(lb, sizeof(lb), "%dN", lat_g);
+            const int lw = c.MeasureText(fonts_.f12, lb);
+            c.FillRect(kMapX + 3, gy - 6, lw + 2, 11, false);
+            c.DrawText(fonts_.f12, kMapX + 4, gy - 6, lb, true);
         }
     }
 
-    // Solar Noon apex marker + peak elevation callout cleanly above curve
-    const int y_apex = curve_y[x_noon - kPlotX];
-    c.FillCircle(x_noon, y_apex, 3, false);
-    c.FillCircle(x_noon, y_apex, 2, true);
-    char noon_lbl[32];
-    if (en) {
-        std::snprintf(noon_lbl, sizeof(noon_lbl), "Noon %s · %d°",
-                      day.transit_hhmm.c_str(),
-                      static_cast<int>(std::lround(day.max_altitude_deg)));
+    // Bottom legend bar inside map frame (y = kMapY + kMapH - 18)
+    c.FillRect(kMapX + 2, kMapY + kMapH - 17, kMapW - 4, 15, false);
+    c.HLine(kMapX, kMapY + kMapH - 18, kMapW, true);
+    const int leg_y = kMapY + kMapH - 15;
+    if (has_storm) {
+        int lx = kMapX + 6;
+        c.FillCircle(lx + 3, leg_y + 6, 2, true);
+        lx += 8;
+        lx += c.DrawText(fonts_.f12, lx, leg_y, en ? "Past" : "過去", true) + 9;
+        c.FillCircle(lx + 3, leg_y + 6, 3, true);
+        c.Pixel(lx + 3, leg_y + 6, false);
+        lx += 9;
+        lx += c.DrawText(fonts_.f12, lx, leg_y, en ? "Now" : "現時", true) + 9;
+        c.Circle(lx + 3, leg_y + 6, 3, true);
+        lx += 9;
+        lx += c.DrawText(fonts_.f12, lx, leg_y, en ? "Fcst" : "預測", true) + 9;
+        c.DashedHLine(lx, leg_y + 6, 12, 2, 2, true);
+        c.DrawText(fonts_.f12, lx + 14, leg_y, "400/800km", true);
     } else {
-        std::snprintf(noon_lbl, sizeof(noon_lbl), "中天 %s · %d°",
-                      day.transit_hhmm.c_str(),
-                      static_cast<int>(std::lround(day.max_altitude_deg)));
-    }
-    const int nw = c.MeasureText(fonts_.f12, noon_lbl);
-    const int nx = std::clamp(x_noon - nw / 2, kPlotX + 2, kPlotX + kPlotW - nw - 2);
-    c.FillRect(nx - 2, y_apex - 17, nw + 4, 13, false);
-    c.DrawText(fonts_.f12, nx, y_apex - 17, noon_lbl, true);
-
-    // Sunrise & Sunset horizon crossing markers + compact sky callouts
-    c.FillCircle(x_rise, kHorizonY, 4, false);
-    c.FillCircle(x_rise, kHorizonY, 3, true);
-    c.FillCircle(x_set, kHorizonY, 4, false);
-    c.FillCircle(x_set, kHorizonY, 3, true);
-
-    const std::string rise_tag = "↑" + day.sunrise_hhmm;
-    const int rtw = c.MeasureText(fonts_.f12, rise_tag.c_str());
-    const int rtx = std::max(kPlotX + 2, x_rise - rtw - 6);
-    c.FillRect(rtx - 2, kHorizonY - 16, rtw + 4, 13, false);
-    c.DrawText(fonts_.f12, rtx, kHorizonY - 16, rise_tag.c_str(), true);
-
-    const std::string set_tag = "↓" + day.sunset_hhmm;
-    const int stw = c.MeasureText(fonts_.f12, set_tag.c_str());
-    const int stx = std::min(kPlotX + kPlotW - stw - 2, x_set + 6);
-    c.FillRect(stx - 2, kHorizonY - 16, stw + 4, 13, false);
-    c.DrawText(fonts_.f12, stx, kHorizonY - 16, set_tag.c_str(), true);
-
-    // Live current-time solar/lunar marker + drop hairline to horizon
-    if (show_live_now) {
-        const int x_now = min_to_x(now_min);
-        const int y_now = curve_y[x_now - kPlotX];
-        if (y_now < kHorizonY) {
-            c.DashedVLine(x_now, y_now + 6, kHorizonY - y_now - 6, 2, 2, true);
-        } else if (y_now > kHorizonY) {
-            c.DashedVLine(x_now, kHorizonY + 1, y_now - kHorizonY - 5, 2, 2, true);
-        }
-        hk_icons::DrawSolarMarker(c, x_now, y_now, is_daytime);
-        // Tiny pointer tick on horizon showing live time along 24h bar
-        c.FillRect(x_now - 1, kHorizonY - 1, 3, 3, true);
+        c.DrawTextTruncated(fonts_.f12, kMapX + 8, leg_y, kMapW - 14,
+                            en ? "◆ HK · Dashed: 400 / 800 km Rings"
+                               : "◆ 香港中心 · 虛線圈：400 / 800 公里警戒線",
+                            true);
     }
 
-    // 24-hour axis ticks & time labels (00:00 .. 24:00)
-    static constexpr const char* kAxisLabels[5] = {"00:00", "06:00", "12:00", "18:00", "24:00"};
-    for (int i = 0; i < 5; ++i) {
-        const int ax = kPlotX + (i * kPlotW) / 4;
-        c.VLine(ax, kPlotBot - 2, 3, true);
-        if (i == 0) {
-            c.DrawText(fonts_.f12, ax, kPlotBot + 2, kAxisLabels[i], true);
-        } else if (i == 4) {
-            c.DrawTextRight(fonts_.f12, ax, kPlotBot + 2, kAxisLabels[i], true);
+    // 8. Draw Header & Bottom Nav on clean outer frame
+    DrawHeader(c, header.c_str(), dev, fallback_t, &wx);
+
+    // 9. Right Telemetry Sidebar (x = 272..396, y = 27..279, w = 124, h = 252)
+    constexpr int kSideX = 272;
+    constexpr int kSideY = 27;
+    constexpr int kSideW = 124;
+    constexpr int kSideH = 252;
+    c.RoundRect(kSideX, kSideY, kSideW, kSideH, 4, true);
+    c.FillRect(kSideX + 1, kSideY + 1, kSideW - 2, 16, true);
+
+    if (has_storm) {
+        std::string shdr = storm_name(*primary);
+        if (!primary->id.empty()) shdr += " #" + primary->id;
+        c.DrawTextCentered(fonts_.f12, kSideX + kSideW / 2, kSideY + 2, shdr.c_str(), false);
+
+        // Intensity badge
+        const char* ilbl = hk_weather::TcIntensityLabel(primary->current.intensity, lang);
+        const bool severe_tc = (primary->current.intensity >= 5);
+        if (severe_tc) {
+            c.FillRoundRect(kSideX + 6, kSideY + 21, kSideW - 12, 17, 3, true);
+            c.DrawTextCentered(fonts_.f12, kSideX + kSideW / 2, kSideY + 23, ilbl, false);
         } else {
-            c.DrawTextCentered(fonts_.f12, ax, kPlotBot + 2, kAxisLabels[i], true);
+            c.RoundRect(kSideX + 6, kSideY + 21, kSideW - 12, 17, 3, true);
+            c.DrawTextCentered(fonts_.f12, kSideX + kSideW / 2, kSideY + 23, ilbl, true);
+        }
+
+        // Max sustained center wind
+        c.DrawText(fonts_.f12, kSideX + 6, kSideY + 42,
+                   en ? "Max Wind" : "中心風速", true);
+        char wbuf[24];
+        if (primary->current.wind_kmh > 0) {
+            std::snprintf(wbuf, sizeof(wbuf), "%d km/h", primary->current.wind_kmh);
+        } else {
+            std::snprintf(wbuf, sizeof(wbuf), "-- km/h");
+        }
+        c.DrawTextCentered(fonts_.f16, kSideX + kSideW / 2, kSideY + 56, wbuf, true);
+
+        c.DashedHLine(kSideX + 6, kSideY + 77, kSideW - 12, 2, 2, true);
+
+        // Distance & bearing from HK + Lat/Lon
+        const char* dir = CompassDirectionLabel(primary->bearing_from_hk_deg, lang);
+        char dbuf[36];
+        if (en) {
+            std::snprintf(dbuf, sizeof(dbuf), "HK %s %d km", dir, primary->dist_hk_km);
+        } else {
+            std::snprintf(dbuf, sizeof(dbuf), "香港%s %dkm", dir, primary->dist_hk_km);
+        }
+        c.DrawTextTruncated(fonts_.f14, kSideX + 6, kSideY + 81, kSideW - 12, dbuf, true);
+
+        char cbuf[32];
+        std::snprintf(cbuf, sizeof(cbuf), "%.1f°N %.1f°E",
+                      primary->current.lat, primary->current.lon);
+        c.DrawText(fonts_.f12, kSideX + 6, kSideY + 99, cbuf, true);
+        if (!primary->current.time_hkt_short.empty()) {
+            c.DrawText(fonts_.f12, kSideX + 6, kSideY + 114,
+                       primary->current.time_hkt_short.c_str(), true);
+        }
+
+        // Highlighted Closest Point of Approach (CPA) strip
+        c.RoundRect(kSideX + 5, kSideY + 131, kSideW - 10, 29, 3, true);
+        char cpa1[32];
+        std::snprintf(cpa1, sizeof(cpa1),
+                      en ? "Closest %d km" : "預測最近 %dkm", primary->cpa_km);
+        c.DrawTextCentered(fonts_.f12, kSideX + kSideW / 2, kSideY + 133, cpa1, true);
+        if (!primary->cpa_time_hkt.empty()) {
+            c.DrawTextCentered(fonts_.f12, kSideX + kSideW / 2, kSideY + 146,
+                               primary->cpa_time_hkt.c_str(), true);
+        }
+
+        // Upcoming forecast timeline (up to 4 timed fixes)
+        c.HLine(kSideX, kSideY + 166, kSideW, true);
+        c.DrawText(fonts_.f12, kSideX + 6, kSideY + 169,
+                   en ? "Forecast Track" : "預測路徑時刻", true);
+        int fy = kSideY + 185;
+        int shown = 0;
+        for (const auto& fp : primary->forecast) {
+            if (!fp.is_key_fix || shown >= 4) continue;
+            if (shown > 0) c.DashedHLine(kSideX + 6, fy - 2, kSideW - 12, 1, 3, true);
+            std::string ts = fp.time_hkt_short.size() >= 8
+                                 ? fp.time_hkt_short.substr(0, 8)
+                                 : fp.time_hkt_short;
+            c.DrawText(fonts_.f12, kSideX + 5, fy, ts.c_str(), true);
+            char rv[20];
+            if (fp.wind_kmh > 0) {
+                std::snprintf(rv, sizeof(rv), "%s %d",
+                              hk_weather::TcIntensityShortCode(fp.intensity), fp.wind_kmh);
+            } else {
+                std::snprintf(rv, sizeof(rv), "%s",
+                              hk_weather::TcIntensityShortCode(fp.intensity));
+            }
+            c.DrawTextRight(fonts_.f12, kSideX + kSideW - 5, fy, rv, true);
+            fy += 16;
+            ++shown;
+        }
+    } else {
+        // Calm-season sidebar
+        c.DrawTextCentered(fonts_.f12, kSideX + kSideW / 2, kSideY + 2,
+                           en ? "TC Monitoring" : "風暴監測狀態", false);
+
+        c.RoundRect(kSideX + 6, kSideY + 22, kSideW - 12, 34, 4, true);
+        hk_icons::DrawShieldCheck(c, kSideX + 12, kSideY + 32, true);
+        c.DrawText(fonts_.f14, kSideX + 28, kSideY + 31,
+                   en ? "All Clear" : "無熱帶氣旋", true);
+
+        c.DrawText(fonts_.f12, kSideX + 6, kSideY + 63,
+                   en ? "TC Signal:" : "熱帶氣旋信號：", true);
+        c.DrawTextTruncated(fonts_.f12, kSideX + 6, kSideY + 78, kSideW - 12,
+                            en ? "None in force" : "現時無風球生效", true);
+
+        c.DashedHLine(kSideX + 6, kSideY + 97, kSideW - 12, 2, 2, true);
+        c.DrawText(fonts_.f12, kSideX + 6, kSideY + 102,
+                   en ? "HKO Alert Rings:" : "天文台警戒範圍：", true);
+        c.DrawText(fonts_.f12, kSideX + 6, kSideY + 118,
+                   en ? "800km: Standby" : "800km 一號警戒", true);
+        c.DrawText(fonts_.f12, kSideX + 6, kSideY + 133,
+                   en ? "400km: Inner" : "400km 鄰近戒備", true);
+
+        c.DashedHLine(kSideX + 6, kSideY + 148, kSideW - 12, 2, 2, true);
+        c.DrawText(fonts_.f12, kSideX + 6, kSideY + 152,
+                   en ? "HK Wind:" : "本港風勢預測：", true);
+        const std::string wind_txt =
+            (wx.has_fnd && wx.forecast[0].valid && !wx.forecast[0].wind.empty())
+                ? wx.forecast[0].wind
+                : (en ? "Moderate winds" : "吹和緩至清勁風");
+        c.DrawTextWrapped(fonts_.f12, kSideX + 6, kSideY + 167, kSideW - 12, 4, 2,
+                          wind_txt.c_str(), true);
+
+        c.HLine(kSideX, kSideY + 227, kSideW, true);
+        c.DrawTextCentered(fonts_.f12, kSideX + kSideW / 2, kSideY + 232,
+                           en ? "Source: HKO XML" : "來源：香港天文台", true);
+    }
+
+    DrawBottomNav(c, HkPage::kStormTrack,
+                  en ? (has_storm ? "Info" : "Scale")
+                     : (has_storm ? "詳情" : "分級"),
+                  lang);
+}
+
+// ============================================================================
+// Page ⑥: 天文及潮位 (Unified 24h Sky-Meets-Sea Horizon + HK 7-Station Tide Map)
+// ============================================================================
+void HkDashboardUi::RenderPage6AstroTide(HkCanvas& c, const HkWeatherData& wx,
+                                         const HkDeviceStatus& dev,
+                                         bool stations_mode) const {
+    const HkLanguage lang = dev.language;
+    const bool en = (lang == HkLanguage::kEn);
+    const HkAstroTideData& td = wx.astro_tide;
+
+    const int st_idx =
+        (td.has_hlt || td.has_hhot)
+            ? std::clamp(td.station_index, 0, kHkTideStationCount - 1)
+            : NearestTideStationForDistrict(dev.home_district);
+
+    const int now_min =
+        dev.time_valid ? hk_weather::ParseHHMMMinutes(dev.clock_hhmm) : -1;
+    const bool has_now = (now_min >= 0);
+
+    // Ensure lunar phase is always fresh for the current date & hour (even offline)
+    HkMoonDay moon = td.moon_today;
+    const int ref_y = dev.year >= 2024 ? dev.year : (wx.rhrread_year >= 2024 ? wx.rhrread_year : 2026);
+    const int ref_m = dev.year >= 2024 ? dev.month : (wx.rhrread_year >= 2024 ? wx.rhrread_month : 12);
+    const int ref_d = dev.year >= 2024 ? dev.day : (wx.rhrread_year >= 2024 ? wx.rhrread_day : 31);
+    if (!moon.valid || moon.year != ref_y || moon.month != ref_m || moon.day != ref_d) {
+        hk_weather::ComputeHkMoonPhase(ref_y, ref_m, ref_d, has_now ? now_min : 12 * 60, &moon);
+    }
+
+    // Ensure today's sunrise/transit/sunset is always ready (HKO SRS or NOAA HK fallback)
+    HkSunDay sun = wx.sun_today;
+    if (!sun.valid) {
+        hk_weather::ComputeHkSunDay(ref_y, ref_m, ref_d, &sun);
+    }
+
+    std::string header;
+    if (stations_mode) {
+        header = en ? "⑥ Live Tides · 7 HK Stations" : "⑥ 實時潮位 · 全港七站地圖";
+    } else {
+        header = std::string(en ? "⑥ Astro & Tide · " : "⑥ 天文及潮位 · ") +
+                 TideStationName(st_idx, lang);
+    }
+    const std::string& fallback_t =
+        !td.live_update_time.empty() ? td.live_update_time : wx.rhrread_update_time;
+    DrawHeader(c, header.c_str(), dev, fallback_t, &wx);
+
+    if (stations_mode) {
+        // ====================================================================
+        // Mode 1: Hong Kong 7-Station Real-Time Tide Map + Full-Height Sidebar
+        // ====================================================================
+        constexpr int kMapX = 4;
+        constexpr int kMapY = 27;
+        constexpr int kMapW = 264;
+        constexpr int kMapH = 251;
+        c.RoundRect(kMapX, kMapY, kMapW, kMapH, 4, true);
+
+        HkMapViewport vp;
+        vp.x = kMapX + 6;
+        vp.y = kMapY + 14;
+        vp.width = kMapW - 12;
+        vp.height = kMapH - 34;
+
+        // Hong Kong coastline polygons with clean stippled land fill (matches Page ③)
+        DrawHkCoastBase(c, vp, true);
+
+        // Map top-left badge & North compass rose
+        const char* map_badge = en ? "Live Tide Height (mCD)" : "實時潮位 (海圖基準m)";
+        const int mbw = std::max(122, c.MeasureText(fonts_.f12, map_badge) + 12);
+        c.FillRoundRect(kMapX + 5, kMapY + 4, mbw, 15, 3, true);
+        c.DrawTextCentered(fonts_.f12, kMapX + 5 + mbw / 2, kMapY + 5, map_badge, false);
+        hk_icons::DrawCompassRose(c, kMapX + kMapW - 15, kMapY + 18);
+
+        // Exact WGS84 coordinates + tailored non-overlapping callout offsets for all 7 HKO gauges
+        struct TidePin {
+            int idx;        // 0=QUB, 1=TPK, 2=TMW, 3=TBT, 4=SPW, 5=TAO, 6=WAG
+            float lon;
+            float lat;
+            int dx;
+            int dy;
+        };
+        static constexpr TidePin kPins[kHkTideStationCount] = {
+            {0, 114.213f, 22.291f, -34, -28},  // QUB 鰂魚涌
+            {1, 114.184f, 22.443f, -18, -32},  // TPK 大埔滘
+            {2, 114.289f, 22.268f, -16, -24},  // TMW 大廟灣
+            {3, 114.014f, 22.487f, -54, -22},  // TBT 尖鼻咀
+            {4, 113.895f, 22.220f, -10,  16},  // SPW 石壁
+            {5, 113.854f, 22.255f,  -8, -32},  // TAO 大澳
+            {6, 114.302f, 22.182f, -52,  14},  // WAG 橫瀾島
+        };
+
+        // Draw non-primary stations first so the user's nearest primary station renders on top
+        for (int pass = 0; pass < 2; ++pass) {
+            for (const auto& pin : kPins) {
+                const bool is_home = (pin.idx == st_idx);
+                if ((pass == 0 && is_home) || (pass == 1 && !is_home)) continue;
+
+                int px = 0, py = 0;
+                ProjectHkPoint(vp, pin.lon, pin.lat, &px, &py);
+                const HkLiveTideReading& st = td.live_stations[pin.idx];
+                const HkTideStationMeta& meta = GetHkTideStationMeta(pin.idx);
+
+                char lbl[32];
+                const char* tag_name = en ? meta.code : meta.tc_name;
+                if (st.valid) {
+                    std::snprintf(lbl, sizeof(lbl), "%s %.2f", tag_name, st.height_m);
+                } else if (st.maintenance) {
+                    std::snprintf(lbl, sizeof(lbl), en ? "%s Mnt" : "%s 維修", tag_name);
+                } else {
+                    std::snprintf(lbl, sizeof(lbl), "%s --", tag_name);
+                }
+
+                const int tw = c.MeasureText(fonts_.f12, lbl);
+                const int bw = tw + 6;
+                const int bh = 15;
+                const int bx = std::clamp(px + pin.dx, kMapX + 4, kMapX + kMapW - bw - 4);
+                const int by = std::clamp(py + pin.dy, kMapY + 22, kMapY + kMapH - 36);
+
+                c.HaloLine(px, py, bx + bw / 2, by + bh / 2);
+                c.FillCircle(px, py, 4, false);
+                if (is_home) {
+                    c.FillCircle(px, py, 3, true);
+                } else {
+                    c.Circle(px, py, 3, true);
+                    c.FillCircle(px, py, 1, true);
+                }
+
+                if (is_home) {
+                    c.FillRoundRect(bx - 1, by - 1, bw + 2, bh + 2, 3, false);
+                    c.FillRoundRect(bx, by, bw, bh, 2, true);
+                    c.DrawText(fonts_.f12, bx + 3, by + 1, lbl, false);
+                } else {
+                    c.FillRoundRect(bx, by, bw, bh, 2, false);
+                    c.RoundRect(bx, by, bw, bh, 2, true);
+                    c.DrawText(fonts_.f12, bx + 3, by + 1, lbl, true);
+                }
+            }
+        }
+
+        // Bottom map legend bar + accurate 10km scale bar
+        c.HLine(kMapX, kMapY + kMapH - 18, kMapW, true);
+        char leg[40];
+        if (!td.live_update_time.empty()) {
+            std::snprintf(leg, sizeof(leg),
+                          en ? "Live %s · ■Home" : "實測 %s · ■主站",
+                          td.live_update_time.c_str());
+        } else {
+            std::snprintf(leg, sizeof(leg), "%s",
+                          en ? "HKO 5m Live · ■Home" : "天文台實測 · ■主站");
+        }
+        c.DrawTextTruncated(fonts_.f12, kMapX + 6, kMapY + kMapH - 15, 174, leg, true);
+        hk_icons::DrawScaleBar(c, kMapX + kMapW - 76, kMapY + kMapH - 11, 42);
+        c.DrawText(fonts_.f12, kMapX + kMapW - 31, kMapY + kMapH - 15, "10km", true);
+
+        // --- Right Full-Height 7-Station Sidebar (x = 272..396, y = 27..278) ---
+        constexpr int sx = 272;
+        constexpr int sy = 27;
+        constexpr int sw = 124;
+        constexpr int sh = 251;
+        c.RoundRect(sx, sy, sw, sh, 4, true);
+        c.FillRect(sx + 1, sy + 1, sw - 2, 16, true);
+        c.DrawTextCentered(fonts_.f12, sx + sw / 2, sy + 2,
+                           en ? "7 HK Tide Gauges" : "全港七站潮位(m)", false);
+
+        float min_v = 99.0f;
+        float max_v = -99.0f;
+        float max_scale = 3.0f;
+        for (int i = 0; i < kHkTideStationCount; ++i) {
+            if (td.live_stations[i].valid) {
+                min_v = std::min(min_v, td.live_stations[i].height_m);
+                max_v = std::max(max_v, td.live_stations[i].height_m);
+                if (td.live_stations[i].height_m > max_scale - 0.3f) {
+                    max_scale = std::ceil((td.live_stations[i].height_m + 0.4f) * 2.0f) * 0.5f;
+                }
+            }
+        }
+
+        constexpr int kRowY0 = sy + 19;
+        constexpr int kRowH = 30;
+        for (int i = 0; i < kHkTideStationCount; ++i) {
+            const int ry = kRowY0 + i * kRowH;
+            const bool is_home = (i == st_idx);
+            const HkLiveTideReading& st = td.live_stations[i];
+            const HkTideStationMeta& meta = GetHkTideStationMeta(i);
+
+            if (i > 0 && !is_home && (i - 1) != st_idx) {
+                c.DashedHLine(sx + 6, ry, sw - 12, 1, 3, true);
+            }
+            if (is_home) {
+                c.FillRect(sx + 2, ry + 1, sw - 4, kRowH - 2, true);
+            }
+            const bool ink = !is_home;
+
+            // Row line 1: Station name + live height
+            if (en) {
+                c.DrawTextTruncated(fonts_.f12, sx + 5, ry + 3, 82, meta.en_short, ink);
+                if (st.valid) {
+                    char vb[16];
+                    std::snprintf(vb, sizeof(vb), "%.2fm", st.height_m);
+                    c.DrawTextRight(fonts_.f12, sx + sw - 5, ry + 3, vb, ink);
+                } else {
+                    c.DrawTextRight(fonts_.f12, sx + sw - 5, ry + 3,
+                                    st.maintenance ? "Maint." : "--", ink);
+                }
+            } else {
+                c.DrawText(fonts_.f14, sx + 6, ry + 2, meta.tc_name, ink);
+                if (st.valid) {
+                    char vb[16];
+                    std::snprintf(vb, sizeof(vb), "%.2fm", st.height_m);
+                    c.DrawTextRight(fonts_.f14, sx + sw - 6, ry + 2, vb, ink);
+                } else {
+                    c.DrawTextRight(fonts_.f12, sx + sw - 6, ry + 4,
+                                    st.maintenance ? "維修/暫停" : "--", ink);
+                }
+            }
+
+            // Row line 2: Station 3-letter code + sleek 0..max_scale tide gauge slider
+            c.DrawText(fonts_.f12, sx + 6, ry + 16, meta.code, ink);
+            const int bx = sx + 38;
+            const int bw = sw - 45;
+            c.HLine(bx, ry + 22, bw, ink);
+            for (int tick_m = 1; tick_m < static_cast<int>(max_scale); ++tick_m) {
+                const int tx = bx + static_cast<int>(std::lround(
+                                        (static_cast<float>(tick_m) / max_scale) * bw));
+                c.VLine(tx, ry + 20, 5, ink);
+            }
+            if (st.valid) {
+                const float f = std::clamp(st.height_m / max_scale, 0.0f, 1.0f);
+                const int kx = bx + static_cast<int>(std::lround(f * (bw - 5)));
+                c.FillRect(kx, ry + 19, 5, 7, ink);
+            }
+        }
+
+        // Bottom full-HK live range footer
+        c.HLine(sx, sy + sh - 19, sw, true);
+        if (min_v <= max_v) {
+            char fbuf[32];
+            std::snprintf(fbuf, sizeof(fbuf),
+                          en ? "HK %.2f–%.2fm" : "全港 %.2f–%.2fm", min_v, max_v);
+            c.DrawTextCentered(fonts_.f12, sx + sw / 2, sy + sh - 15, fbuf, true);
+        } else {
+            c.DrawTextCentered(fonts_.f12, sx + sw / 2, sy + sh - 15,
+                               en ? "HKO 5-min Live" : "每 5 分鐘更新", true);
+        }
+
+        DrawBottomNav(c, HkPage::kAstroTide, en ? "Wave" : "曲線", lang);
+        return;
+    }
+
+    // ========================================================================
+    // Mode 0 (Default): Sky-Meets-Sea Unified 24h Horizon Composition (方案 F)
+    // Shared 00:00–24:00 Horizon Axis: Solar Arc ABOVE, Topographic Tide Wave BELOW!
+    // ========================================================================
+    constexpr int gx = 34;
+    constexpr int gw = 354;
+    constexpr int horizon_y = 148;
+    auto map_x = [&](int min_of_day) -> int {
+        const float t = std::clamp(static_cast<float>(min_of_day) / 1440.0f, 0.0f, 1.0f);
+        return gx + static_cast<int>(std::lround(t * static_cast<float>(gw)));
+    };
+
+    float astro_now_m = 0.0f;
+    int tide_trend = 0;
+    const bool has_curve = (td.has_hhot || (td.has_hlt && td.extreme_count >= 2));
+    const bool has_astro_now =
+        has_curve && hk_weather::EvaluateAstroTideAtMinute(
+                         td, has_now ? now_min : 12 * 60, &astro_now_m, &tide_trend);
+    const HkLiveTideReading& live_st = td.live_stations[st_idx];
+
+    const int rise_m = hk_weather::ParseHHMMMinutes(sun.sunrise_hhmm);
+    const int set_m = hk_weather::ParseHHMMMinutes(sun.sunset_hhmm);
+    const int noon_m = hk_weather::ParseHHMMMinutes(sun.transit_hhmm);
+    const bool sun_valid = (rise_m >= 0 && set_m > rise_m);
+    const int x_rise = map_x(sun_valid ? rise_m : 6 * 60 + 30);
+    const int x_set = map_x(sun_valid ? set_m : 18 * 60);
+    const int x_noon = map_x(noon_m >= 0 ? noon_m : (rise_m + set_m) / 2);
+    const int x_now = has_now ? map_x(now_min) : -1;
+
+    // === UPPER HALF: THE SKY (y = 26..148, AIRY WHITE PAPER) ===
+    // 1. Top-left pure geometric Moonphase emblem + phase / tide regime / moon rise-set
+    hk_icons::DrawMoonPhaseIcon(c, 34, 56, 22, moon.phase_01);
+    const char* phase_name = hk_weather::MoonPhaseLabel(moon.phase_index, lang);
+    const char* regime_short =
+        en ? (moon.tide_regime == 2 ? "Spring" : (moon.tide_regime == 0 ? "Neap" : "Mod."))
+           : hk_weather::TideRegimeLabel(moon.tide_regime, lang);
+    c.DrawTextTruncated(fonts_.f14, 62, 36, 98, phase_name, true);
+    char m_meta[40];
+    std::snprintf(m_meta, sizeof(m_meta), "%d%% · %s", moon.illumination_pct, regime_short);
+    c.DrawTextTruncated(fonts_.f12, 62, 54, 98, m_meta, true);
+
+    char m_time[36];
+    if (!moon.moonrise_hhmm.empty() && !moon.moonset_hhmm.empty()) {
+        std::snprintf(m_time, sizeof(m_time),
+                      en ? "↑%s ↓%s" : "月 %s/%s",
+                      moon.moonrise_hhmm.c_str(), moon.moonset_hhmm.c_str());
+    } else if (!moon.moonset_hhmm.empty()) {
+        std::snprintf(m_time, sizeof(m_time),
+                      en ? "Set %s" : "月落 %s", moon.moonset_hhmm.c_str());
+    } else if (!moon.moonrise_hhmm.empty()) {
+        std::snprintf(m_time, sizeof(m_time),
+                      en ? "Rise %s" : "月出 %s", moon.moonrise_hhmm.c_str());
+    } else {
+        std::snprintf(m_time, sizeof(m_time),
+                      en ? "Age %.1fd" : "月齡 %.1f天", moon.lunar_age_days);
+    }
+    c.DrawTextTruncated(fonts_.f12, 62, 69, 98, m_time, true);
+
+    // 2. Top-right floating 42px Live Tide Hero Numeral + Trend Pill + Storm Surge Residual
+    const bool show_live_h = live_st.valid;
+    const bool show_any_h = show_live_h || has_astro_now;
+    if (show_any_h) {
+        const float h_val = show_live_h ? live_st.height_m : astro_now_m;
+        char h_num[16];
+        std::snprintf(h_num, sizeof(h_num), "%.2f", h_val);
+        const int fnw = c.MeasureText(fonts_.num42, h_num);
+        c.DrawText(fonts_.num42, 376 - fnw, 29, h_num, true);
+        c.DrawText(fonts_.f14, 378, 52, "m", true);
+    } else {
+        const int fnw = c.MeasureText(fonts_.num42, "--");
+        c.DrawText(fonts_.num42, 376 - fnw, 29, "--", true);
+        c.DrawText(fonts_.f14, 378, 52, "m", true);
+    }
+
+    const char* trend_txt =
+        has_astro_now
+            ? (tide_trend >= 0 ? (en ? "▲RISING" : "▲漲潮中")
+                               : (en ? "▼EBBING" : "▼退潮中"))
+            : (en ? "24H TIDE" : "全日潮汐");
+    const int tpw = std::max(54, c.MeasureText(fonts_.f12, trend_txt) + 10);
+    if (!has_astro_now || tide_trend >= 0) {
+        c.FillRoundRect(388 - tpw, 76, tpw, 15, 3, true);
+        c.DrawTextCentered(fonts_.f12, 388 - tpw / 2, 77, trend_txt, false);
+    } else {
+        c.RoundRect(388 - tpw, 76, tpw, 15, 3, true);
+        c.DrawTextCentered(fonts_.f12, 388 - tpw / 2, 77, trend_txt, true);
+    }
+
+    char surge_lbl[40];
+    if (show_live_h && has_astro_now) {
+        const float surge = live_st.height_m - astro_now_m;
+        if (std::fabs(surge) >= 0.02f) {
+            std::snprintf(surge_lbl, sizeof(surge_lbl),
+                          en ? "Surge %+.2fm" : "潮差 %+.2fm", surge);
+        } else {
+            std::snprintf(surge_lbl, sizeof(surge_lbl),
+                          en ? "Astro %.2fm" : "天文 %.2fm", astro_now_m);
+        }
+    } else if (has_astro_now) {
+        std::snprintf(surge_lbl, sizeof(surge_lbl), "%s",
+                      en ? "Astro Pred." : "天文預測");
+    } else {
+        std::snprintf(surge_lbl, sizeof(surge_lbl), "%s",
+                      en ? "Syncing..." : "待同步");
+    }
+    c.DrawTextRight(fonts_.f12, 388, 94, surge_lbl, true);
+
+    // 3. Full-width 24-Hour Solar Elevation Arc aligned directly on the shared 00:00–24:00 axis
+    constexpr int sky_peak_h = 84;
+    if (sun_valid) {
+        int prev_sx = gx;
+        int prev_sy = horizon_y;
+        for (int dx = 0; dx <= gw; dx += 2) {
+            const int minute = (dx * 1440) / gw;
+            const int px = gx + dx;
+            int py = horizon_y;
+            if (minute >= rise_m && minute <= set_m) {
+                const float u = static_cast<float>(minute - rise_m) /
+                                static_cast<float>(set_m - rise_m);
+                py = horizon_y - static_cast<int>(std::lround(
+                                     std::sin(u * 3.14159265f) * static_cast<float>(sky_peak_h)));
+                if (dx > 0 && prev_sy < horizon_y) {
+                    const bool elapsed = (!has_now || minute <= now_min);
+                    if (elapsed) {
+                        c.Line(prev_sx, prev_sy, px, py, true);
+                        c.Line(prev_sx, prev_sy - 1, px, py - 1, true);
+                    } else if (((dx / 2) & 1) == 0) {
+                        c.Line(prev_sx, prev_sy, px, py, true);
+                    }
+                }
+            }
+            prev_sx = px;
+            prev_sy = py;
+        }
+
+        // Solar Noon zenith tick & peak altitude caption
+        const int zenith_y = horizon_y - sky_peak_h;
+        c.VLine(x_noon, zenith_y - 3, 6, true);
+        char z_lbl[36];
+        std::snprintf(z_lbl, sizeof(z_lbl),
+                      en ? "Noon %s (%d°)" : "中天 %s (%d°)",
+                      sun.transit_hhmm.c_str(),
+                      static_cast<int>(std::lround(sun.max_altitude_deg)));
+        c.DrawTextCentered(fonts_.f12, x_noon, zenith_y - 16, z_lbl, true);
+
+        // Sunrise & Sunset pins anchored right on the horizon line
+        c.FillCircle(x_rise, horizon_y, 3, true);
+        c.FillCircle(x_set, horizon_y, 3, true);
+        char r_lbl[24], s_lbl[24];
+        std::snprintf(r_lbl, sizeof(r_lbl), en ? "Rise %s" : "日出 %s", sun.sunrise_hhmm.c_str());
+        std::snprintf(s_lbl, sizeof(s_lbl), en ? "Set %s" : "日落 %s", sun.sunset_hhmm.c_str());
+        const int rw = c.MeasureText(fonts_.f12, r_lbl);
+        const int sw_txt = c.MeasureText(fonts_.f12, s_lbl);
+        const int rtx = std::max(gx + 2, x_rise - 6 - rw);
+        const int stx = std::min(gx + gw - sw_txt - 2, x_set + 6);
+        c.DrawText(fonts_.f12, rtx, horizon_y - 14, r_lbl, true);
+        c.DrawText(fonts_.f12, stx, horizon_y - 14, s_lbl, true);
+
+        // Live Sunburst emblem on the solar curve during daytime + vertical NOW beam
+        if (has_now && now_min >= rise_m && now_min <= set_m) {
+            const float u_now = std::clamp(static_cast<float>(now_min - rise_m) /
+                                               static_cast<float>(set_m - rise_m),
+                                           0.0f, 1.0f);
+            const int sun_now_y =
+                horizon_y - static_cast<int>(std::lround(
+                                std::sin(u_now * 3.14159265f) * static_cast<float>(sky_peak_h)));
+            if (horizon_y - (sun_now_y + 7) > 2) {
+                c.DashedVLine(x_now, sun_now_y + 7, horizon_y - (sun_now_y + 7), 2, 3, true);
+            }
+            // Crisp 8-ray sunburst marker
+            c.FillCircle(x_now, sun_now_y, 7, false);
+            c.Circle(x_now, sun_now_y, 5, true);
+            c.FillCircle(x_now, sun_now_y, 3, true);
+            for (int k = 0; k < 8; ++k) {
+                const double ang = k * (3.14159265358979323846 / 4.0);
+                const int rx0 = x_now + static_cast<int>(std::lround(std::cos(ang) * 7.0));
+                const int ry0 = sun_now_y + static_cast<int>(std::lround(std::sin(ang) * 7.0));
+                const int rx1 = x_now + static_cast<int>(std::lround(std::cos(ang) * 9.0));
+                const int ry1 = sun_now_y + static_cast<int>(std::lround(std::sin(ang) * 9.0));
+                c.Line(rx0, ry0, rx1, ry1, true);
+            }
+        } else if (has_now) {
+            // Nighttime: crisp hollow-ring marker directly on the horizon at current HKT hour
+            c.FillCircle(x_now, horizon_y, 5, false);
+            c.Circle(x_now, horizon_y, 4, true);
+            c.FillCircle(x_now, horizon_y, 2, true);
         }
     }
 
-    // --- 2. Two Side-by-Side Hero Cards: SUNRISE & SUNSET (y = 171..239, h = 68) ---
-    // Left Card: SUNRISE
-    c.RoundRect(6, 171, 191, 68, 5, true);
-    hk_icons::DrawSunHorizonIcon(c, 13, 174, true, true);
-    c.DrawText(fonts_.f16, 40, 175, en ? "Sunrise" : "日出", true);
-    const std::string dawn_str = (en ? "Dawn " : "晨光 ") + day.dawn_hhmm;
-    c.DrawTextRight(fonts_.f12, 190, 178, dawn_str.c_str(), true);
-    c.DashedHLine(14, 195, 175, 2, 2, true);
-    c.DrawTextCentered(fonts_.num42, 101, 192, day.sunrise_hhmm.c_str(), true);
+    // === SHARED HORIZON BAR (y = 148): UNIFIED 24-HOUR TIME AXIS ===
+    c.HLine(gx, horizon_y, gw + 1, true);
+    c.HLine(gx, horizon_y + 1, gw + 1, true);
+    c.DrawTextRight(fonts_.f12, gx - 5, horizon_y - 6, en ? "Horz" : "地平", true);
 
-    // Right Card: SUNSET
-    c.RoundRect(203, 171, 191, 68, 5, true);
-    hk_icons::DrawSunHorizonIcon(c, 210, 174, false, true);
-    c.DrawText(fonts_.f16, 237, 175, en ? "Sunset" : "日落", true);
-    const std::string dusk_str = (en ? "Dusk " : "昏影 ") + day.dusk_hhmm;
-    c.DrawTextRight(fonts_.f12, 387, 178, dusk_str.c_str(), true);
-    c.DashedHLine(211, 195, 175, 2, 2, true);
-    c.DrawTextCentered(fonts_.num42, 298, 192, day.sunset_hhmm.c_str(), true);
+    static constexpr const char* kHrs[5] = {"00:00", "06:00", "12:00", "18:00", "24:00"};
+    for (int k = 0; k < 5; ++k) {
+        const int tx = gx + (gw * k) / 4;
+        c.VLine(tx, horizon_y - 2, 6, true);
+        if (k == 0) {
+            c.DrawText(fonts_.f12, tx, horizon_y + 4, kHrs[k], true);
+        } else if (k == 4) {
+            c.DrawTextRight(fonts_.f12, tx, horizon_y + 4, kHrs[k], true);
+        } else {
+            c.DrawTextCentered(fonts_.f12, tx, horizon_y + 4, kHrs[k], true);
+        }
+    }
 
-    // --- 3. Bottom 3-Column Telemetry Bar (y = 244..277, h = 33) ---
-    c.RoundRect(6, 244, 388, 33, 4, true);
-    c.VLine(135, 248, 25, true);
-    c.VLine(265, 248, 25, true);
+    // === LOWER HALF: THE SEA (y = 178..270, EXACT SAME 00:00–24:00 AXIS) ===
+    constexpr int kSeaY = 178;
+    constexpr int kSeaH = 92;
+    constexpr int kSeaBot = kSeaY + kSeaH;
 
-    // Col 1: Daylight Duration
-    c.DrawTextCentered(fonts_.f12, 70, 246, en ? "Daylight" : "白晝時長", true);
-    c.DrawTextCentered(fonts_.f14, 70, 259, format_dur(day.daylight_min).c_str(), true);
+    if (has_curve) {
+        // Sample full 24h tide curve on heap (zero stack pressure on ESP32-S3)
+        std::vector<float> curve_m(gw + 1, 1.2f);
+        float dmin = 99.0f;
+        float dmax = -99.0f;
+        for (int dx = 0; dx <= gw; ++dx) {
+            const int m = (dx * 1440 + gw / 2) / gw;
+            float h = 1.2f;
+            hk_weather::EvaluateAstroTideAtMinute(td, m, &h, nullptr);
+            curve_m[dx] = h;
+            dmin = std::min(dmin, h);
+            dmax = std::max(dmax, h);
+        }
+        if (td.has_hlt) {
+            for (int i = 0; i < td.extreme_count; ++i) {
+                if (!td.extremes[i].valid) continue;
+                dmin = std::min(dmin, td.extremes[i].height_m);
+                dmax = std::max(dmax, td.extremes[i].height_m);
+            }
+        }
+        float min_m = std::max(0.0f, std::floor((dmin - 0.20f) * 2.0f) * 0.5f);
+        float max_m = std::ceil((dmax + 0.30f) * 2.0f) * 0.5f;
+        if (max_m - min_m < 1.5f) max_m = min_m + 1.5f;
+        const float span_m = std::max(0.5f, max_m - min_m);
 
-    // Col 2: Solar Noon & Max Altitude
-    c.DrawTextCentered(fonts_.f12, 200, 246, en ? "Solar Noon" : "正午中天", true);
-    char transit_val[32];
-    std::snprintf(transit_val, sizeof(transit_val), "%s · %d°",
-                  day.transit_hhmm.c_str(),
-                  static_cast<int>(std::lround(day.max_altitude_deg)));
-    c.DrawTextCentered(fonts_.f14, 200, 259, transit_val, true);
+        auto map_y = [&](float m) -> int {
+            const float t = std::clamp((m - min_m) / span_m, 0.0f, 1.0f);
+            return kSeaBot - static_cast<int>(std::lround(t * static_cast<float>(kSeaH)));
+        };
 
-    // Col 3: Night Duration
-    const int night_dur = std::max(0, 1440 - day.daylight_min);
-    c.DrawTextCentered(fonts_.f12, 330, 246, en ? "Night" : "黑夜時長", true);
-    c.DrawTextCentered(fonts_.f14, 330, 259, format_dur(night_dur).c_str(), true);
+        // Subtle mid-tide dashed guide & clean left Y-axis height ticks (in meters)
+        const float mid_m = 0.5f * (min_m + max_m);
+        const int y_mid = map_y(mid_m);
+        c.DashedHLine(gx, y_mid, gw, 1, 6, true);
 
-    DrawBottomNav(c, HkPage::kSunTimes,
-                  en ? (tomorrow_mode ? "Today" : "+1d")
-                     : (tomorrow_mode ? "今日" : "明日"),
-                  lang);
+        char y0[12], y1[12], y2[12];
+        std::snprintf(y0, sizeof(y0), "%.1f", max_m);
+        std::snprintf(y1, sizeof(y1), "%.1f", mid_m);
+        std::snprintf(y2, sizeof(y2), "%.1f", min_m);
+        c.DrawTextRight(fonts_.f12, gx - 5, kSeaY - 4, y0, true);
+        c.DrawTextRight(fonts_.f12, gx - 5, y_mid - 6, y1, true);
+        c.DrawTextRight(fonts_.f12, gx - 5, kSeaBot - 9, y2, true);
+
+        std::vector<int> cy(gw + 1, kSeaBot);
+        for (int dx = 0; dx <= gw; ++dx) {
+            cy[dx] = map_y(curve_m[dx]);
+        }
+
+        // 1. Delicate sparse micro-dot sea texture beneath the contour waves
+        for (int dx = 0; dx <= gw; dx += 4) {
+            const int px = gx + dx;
+            const int top_y = cy[dx] + 14;
+            for (int py = ((top_y + 3) / 4) * 4; py < kSeaBot - 1; py += 4) {
+                if (((dx / 4 + py / 4) & 1) == 0) {
+                    c.Pixel(px, py, true);
+                }
+            }
+        }
+
+        // 2. Two graceful parallel topographic sea-contour echo lines (+5px & +10px)
+        for (int dx = 1; dx <= gw; ++dx) {
+            const int x0 = gx + dx - 1;
+            const int x1 = gx + dx;
+            const int py0 = cy[dx - 1];
+            const int py1 = cy[dx];
+            if ((dx % 3) != 0 && py0 + 5 < kSeaBot && py1 + 5 < kSeaBot) {
+                c.Line(x0, py0 + 5, x1, py1 + 5, true);
+            }
+            if ((dx % 6) < 3 && py0 + 10 < kSeaBot && py1 + 10 < kSeaBot) {
+                c.Line(x0, py0 + 10, x1, py1 + 10, true);
+            }
+        }
+
+        // 3. Razor-sharp 2px main sea-surface wave curve on top
+        for (int dx = 1; dx <= gw; ++dx) {
+            const int x0 = gx + dx - 1;
+            const int x1 = gx + dx;
+            c.Line(x0, cy[dx - 1], x1, cy[dx], true);
+            c.Line(x0, cy[dx - 1] - 1, x1, cy[dx] - 1, true);
+        }
+
+        // Sea-floor baseline
+        c.HLine(gx, kSeaBot, gw + 1, true);
+
+        // 4. Continuous vertical NOW sky-to-sea beam + live bullseye bead on sea surface
+        if (has_now) {
+            // Avoid drawing vertical beam directly through the "00:00..24:00" horizon text band
+            const int beam_y0 = kSeaY - 12;
+            c.DashedVLine(x_now, beam_y0, kSeaBot - beam_y0, 2, 3, true);
+            const int ny = cy[std::clamp(x_now - gx, 0, gw)];
+            c.FillCircle(x_now, ny, 5, false);
+            c.Circle(x_now, ny, 4, true);
+            c.FillCircle(x_now, ny, 2, true);
+        }
+
+        // 5. High/Low extreme dots + non-overlapping editorial callout flags (next tide inverted!)
+        if (td.has_hlt && td.extreme_count > 0) {
+            int next_idx = -1;
+            if (has_now) {
+                for (int i = 0; i < td.extreme_count; ++i) {
+                    if (td.extremes[i].valid && td.extremes[i].time_min >= now_min) {
+                        next_idx = i;
+                        break;
+                    }
+                }
+            }
+
+            struct FlagBox { int x0, y0, x1, y1; };
+            std::vector<FlagBox> placed;
+            for (int i = 0; i < td.extreme_count; ++i) {
+                const auto& ex = td.extremes[i];
+                if (!ex.valid) continue;
+                const int ex_x = map_x(ex.time_min);
+                const int ex_y = map_y(ex.height_m);
+                const bool is_next = (i == next_idx);
+
+                c.FillCircle(ex_x, ex_y, 4, false);
+                if (ex.is_high) {
+                    c.FillCircle(ex_x, ex_y, 3, true);
+                } else {
+                    c.Circle(ex_x, ex_y, 3, true);
+                }
+
+                char tag[32];
+                std::snprintf(tag, sizeof(tag),
+                              en ? "%s %s · %.2fm" : "%s %s · %.2fm",
+                              ex.is_high ? (en ? "HI" : "高") : (en ? "LO" : "低"),
+                              ex.time_hhmm.c_str(), ex.height_m);
+                const int tw = c.MeasureText(fonts_.f12, tag);
+                const int pad = is_next ? 4 : 3;
+                const int fh = is_next ? 15 : 14;
+                const int lx = std::clamp(ex_x - tw / 2, gx + 4, gx + gw - tw - 4);
+                int ly = ex.is_high ? std::max(kSeaY - 14, ex_y - 22)
+                                    : std::min(kSeaBot - 17, ex_y + 6);
+
+                // Anti-overlap nudge if two flags collide horizontally & vertically
+                for (const auto& pb : placed) {
+                    const bool ov_x = (lx - pad < pb.x1 + 2) && (lx + tw + pad > pb.x0 - 2);
+                    const bool ov_y = (ly - 1 < pb.y1 + 2) && (ly + fh > pb.y0 - 2);
+                    if (ov_x && ov_y) {
+                        ly = ex.is_high ? std::min(kSeaBot - fh - 2, ex_y + 8)
+                                        : std::max(kSeaY - 12, ex_y - 20);
+                    }
+                }
+                placed.push_back({lx - pad, ly - 1, lx + tw + pad, ly - 1 + fh});
+
+                if (ex.is_high && ex_y - (ly + fh - 1) >= 2) {
+                    c.VLine(ex_x, ly + fh - 1, ex_y - (ly + fh - 1) - 3, true);
+                }
+                if (is_next) {
+                    c.FillRoundRect(lx - pad, ly - 1, tw + pad * 2, fh, 3, true);
+                    c.DrawText(fonts_.f12, lx, ly + 1, tag, false);
+                } else {
+                    c.FillRoundRect(lx - pad, ly - 1, tw + pad * 2, fh, 2, false);
+                    c.RoundRect(lx - pad, ly - 1, tw + pad * 2, fh, 2, true);
+                    c.DrawText(fonts_.f12, lx, ly, tag, true);
+                }
+            }
+        }
+    } else {
+        c.DrawTextCentered(fonts_.f14, 200, 214,
+                           en ? "Tide curve loads on next HKO sync"
+                              : "下次與香港天文台同步後顯示全日潮汐曲線",
+                           true);
+        c.DrawTextCentered(fonts_.f12, 200, 236,
+                           en ? "Press OK on Page 1 to sync now"
+                              : "返回第①頁按 OK 可立即同步",
+                           true);
+    }
+
+    DrawBottomNav(c, HkPage::kAstroTide, en ? "Map" : "七站圖", lang);
 }
 
 // ============================================================================
@@ -2039,8 +2970,8 @@ void HkDashboardUi::RenderSplash(HkCanvas& c, const char* status_line,
     c.HLine(72, 158, 256, true);
     c.DrawTextCentered(
         fonts_.f12, 200, 168,
-        en ? "①Local → ②9-Day → ③18-Dist → ④Storm → ⑤Sun"
-           : "①本區 → ②九天 → ③十八區溫度 → ④大雨雷暴 → ⑤日出日落",
+        en ? "①Local → ②9D → ③Map → ④Storm → ⑤Track → ⑥Tide"
+           : "①本區 → ②九天 → ③實時地圖 → ④雷暴 → ⑤風暴圖 → ⑥天文潮",
         true);
 
     if (status_line && status_line[0] != '\0') {

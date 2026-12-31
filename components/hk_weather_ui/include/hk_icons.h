@@ -41,6 +41,12 @@ void DrawHkSkyline(HkCanvas& c, int x, int y, int w, int h, bool black = true);
 void DrawSunHorizonIcon(HkCanvas& c, int x, int y, bool rising, bool black = true);
 // Live solar/lunar position marker along the 24-hour trajectory curve
 void DrawSolarMarker(HkCanvas& c, int cx, int cy, bool daytime);
+// Northern-hemisphere monochrome lunar phase disc (phase_01: 0=New, 0.25=1st Qtr, 0.5=Full, 0.75=Last Qtr)
+void DrawMoonPhaseIcon(HkCanvas& c, int cx, int cy, int r, float phase_01);
+// Northern-hemisphere tropical cyclone spiral marker with crisp white halo
+void DrawCycloneMarker(HkCanvas& c, int cx, int cy, int r);
+// Compact haloed star/diamond location marker for Hong Kong on regional storm map
+void DrawHkStarMarker(HkCanvas& c, int cx, int cy);
 
 // Draw official Hong Kong Observatory monochrome warning signal emblem
 // inside square [x, y, size, size] (ideal at 22-26px):

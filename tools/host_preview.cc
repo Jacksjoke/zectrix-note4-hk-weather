@@ -152,14 +152,16 @@ int main(int argc, char** argv) {
                 live.forecast[0].date_short.c_str(),
                 live.forecast[0].min_temp, live.forecast[0].max_temp);
 
-    // Test circular page order: ① -> ② -> ③ -> ④ -> ⑤ -> ①
+    // Test circular page order: ① -> ② -> ③ -> ④ -> ⑤ -> ⑥ -> ①
     HkPage p = HkPage::kLocalWeather;
     p = NextHkPage(p); assert(p == HkPage::kNineDayForecast);
     p = NextHkPage(p); assert(p == HkPage::kDistrictMap);
     p = NextHkPage(p); assert(p == HkPage::kHeavyRainThunder);
-    p = NextHkPage(p); assert(p == HkPage::kSunTimes);
+    p = NextHkPage(p); assert(p == HkPage::kStormTrack);
+    p = NextHkPage(p); assert(p == HkPage::kAstroTide);
     p = NextHkPage(p); assert(p == HkPage::kLocalWeather);
-    p = PrevHkPage(p); assert(p == HkPage::kSunTimes);
+    p = PrevHkPage(p); assert(p == HkPage::kAstroTide);
+    p = PrevHkPage(p); assert(p == HkPage::kStormTrack);
 
     // Test HKO Open Data SRS JSON parsing & NOAA Hong Kong astronomical fallback
     const std::string srs_today_json = R"({
@@ -239,21 +241,18 @@ int main(int argc, char** argv) {
     ui.RenderPage(canvas, live, dev, state);
     SaveCanvasPng(canvas, out_dir + "/page4_storm_calm.png");
 
-    // Page 5 (TC): Daytime view (14:20), Nighttime view (20:05), and Tomorrow (+1d) toggle
-    HkDeviceStatus dev_day = dev;
-    dev_day.clock_hhmm = "14:20";
-    state.current_page = HkPage::kSunTimes;
-    state.sun_tomorrow_mode = false;
-    ui.RenderPage(canvas, live, dev_day, state);
-    SaveCanvasPng(canvas, out_dir + "/page5_sun_day.png");
-
+    // Page 5 (TC): Storm Track Calm Season view + HKO TC Signal Scale (OK toggle)
+    live.tc_track.checked = true;
+    live.tc_track.check_time = "20:02";
+    state.current_page = HkPage::kStormTrack;
+    state.tc_detail_mode = false;
     ui.RenderPage(canvas, live, dev, state);
-    SaveCanvasPng(canvas, out_dir + "/page5_sun_night.png");
+    SaveCanvasPng(canvas, out_dir + "/page5_storm_track_calm.png");
 
-    state.sun_tomorrow_mode = true;
-    ui.RenderPage(canvas, live, dev_day, state);
-    SaveCanvasPng(canvas, out_dir + "/page5_sun_tomorrow.png");
-    state.sun_tomorrow_mode = false;
+    state.tc_detail_mode = true;
+    ui.RenderPage(canvas, live, dev, state);
+    SaveCanvasPng(canvas, out_dir + "/page5_storm_track_scale.png");
+    state.tc_detail_mode = false;
 
     // 2. Test Severe Rainstorm & Thunderstorm Scenario (realistic HKO JSON payloads!)
     HkWeatherData storm = live;
@@ -751,21 +750,18 @@ int main(int argc, char** argv) {
     ui.RenderPage(canvas, en_live, en_dev, state);
     SaveCanvasPng(canvas, out_dir + "/en_page4_storm_calm.png");
 
-    // Page 5 (EN): Daytime view (14:20), Nighttime view (20:05), and Tomorrow (+1d) toggle
-    HkDeviceStatus en_dev_day = en_dev;
-    en_dev_day.clock_hhmm = "14:20";
-    state.current_page = HkPage::kSunTimes;
-    state.sun_tomorrow_mode = false;
-    ui.RenderPage(canvas, en_live, en_dev_day, state);
-    SaveCanvasPng(canvas, out_dir + "/en_page5_sun_day.png");
-
+    // Page 5 (EN): Storm Track Calm Season view + HKO TC Signal Scale (OK toggle)
+    en_live.tc_track.checked = true;
+    en_live.tc_track.check_time = "20:02";
+    state.current_page = HkPage::kStormTrack;
+    state.tc_detail_mode = false;
     ui.RenderPage(canvas, en_live, en_dev, state);
-    SaveCanvasPng(canvas, out_dir + "/en_page5_sun_night.png");
+    SaveCanvasPng(canvas, out_dir + "/en_page5_storm_track_calm.png");
 
-    state.sun_tomorrow_mode = true;
-    ui.RenderPage(canvas, en_live, en_dev_day, state);
-    SaveCanvasPng(canvas, out_dir + "/en_page5_sun_tomorrow.png");
-    state.sun_tomorrow_mode = false;
+    state.tc_detail_mode = true;
+    ui.RenderPage(canvas, en_live, en_dev, state);
+    SaveCanvasPng(canvas, out_dir + "/en_page5_storm_track_scale.png");
+    state.tc_detail_mode = false;
 
     en_dev.clock_hhmm = "16:02";
     en_dev.storm_fast_poll_active = true;
@@ -803,6 +799,290 @@ int main(int argc, char** argv) {
 
     ui.RenderShutdownScreen(canvas, HkLanguage::kEn);
     SaveCanvasPng(canvas, out_dir + "/en_shutdown.png");
+
+    // 7. Unit tests for HKO HTTP Date header & ISO-8601 UTC epoch parsers
+    {
+        int64_t ep = 0;
+        assert(hk_weather::ParseHttpDateUtc("Tue, 29 Dec 2026 16:16:43 GMT", &ep));
+        assert(ep == 1798561003LL);  // 2026-12-30 00:16:43 HKT
+        assert(hk_weather::ParseHttpDateUtc("Thu, 29 Feb 2024 00:00:00 GMT", &ep));
+        assert(ep == 1709164800LL);
+        assert(hk_weather::ParseHttpDateUtc("Wed, 31 Dec 2025 23:59:59 GMT", &ep));
+        assert(ep == 1767225599LL);
+        assert(hk_weather::ParseHttpDateUtc("Sun, 1 Mar 2026 08:05:09 GMT", &ep));
+        assert(ep == 1772352309LL);
+        assert(!hk_weather::ParseHttpDateUtc("invalid date", &ep));
+        assert(!hk_weather::ParseHttpDateUtc("Tue, 29 Dec 2020 16:16:43 GMT", &ep));
+
+        int64_t iso_ep = 0;
+        assert(hk_weather::ParseIso8601EpochUtc("2026-12-30T00:16:43+08:00", &iso_ep));
+        assert(iso_ep == 1798561003LL);
+        assert(hk_weather::ParseIso8601EpochUtc("2026-12-29T16:16:43Z", &iso_ep));
+        assert(iso_ep == 1798561003LL);
+        assert(!hk_weather::ParseIso8601EpochUtc("bad-iso", &iso_ep));
+        std::printf("HKO HTTP Date & ISO-8601 epoch parser assertions PASSED!\n");
+    }
+
+    // 8. Unit tests & PNG renders for Page 6 (天文及潮位: real HKO HLT, HHOT, MRS & ALL_en.csv)
+    {
+        const std::string hlt_json = R"JSON({"fields":["Month","Date","Time","Height(m)","Time","Height(m)","Time","Height(m)","Time","Height(m)"],"data":[["12","30","0143","2.08","0802","0.81","1531","1.77","1939","1.41"]]})JSON";
+        const std::string hhot_json = R"JSON({"fields":["MM","DD","01","02","03","04","05","06","07","08","09","10","11","12","13","14","15","16","17","18","19","20","21","22","23","24"],"data":[["12","30","2.07","2.08","2.01","1.78","1.48","1.16","0.90","0.81","0.87","1.04","1.23","1.36","1.51","1.65","1.75","1.76","1.66","1.55","1.44","1.42","1.49","1.60","1.70","1.73"]]})JSON";
+        const std::string mrs_json = R"JSON({"fields":["YYYY-MM-DD","RISE","TRAN.","SET"],"data":[["2026-12-30","","05:35","11:40"]]})JSON";
+        const std::string live_csv =
+            "\xEF\xBB\xBFTide Station,Date,Time,Height(m)\r\n"
+            "Quarry Bay,2026-12-30,13:20,1.64\r\n"
+            "Shek Pik,2026-12-30,13:20,1.74\r\n"
+            "Tsim Bei Tsui,2026-12-30,13:20,1.95\r\n"
+            "Tai Miu Wan,2026-12-30,13:20,1.67\r\n"
+            "Tai Po Kau,2026-12-30,13:20,1.62\r\n"
+            "Tai O,2026-12-30,13:20,1.87\r\n"
+            "Waglan Island,2026-12-30,13:20,-------\r\n";
+
+        assert(hk_weather::ParseHltJson(hlt_json, "QUB", 2026, &live.astro_tide));
+        assert(hk_weather::ParseHhotJson(hhot_json, "QUB", 2026, &live.astro_tide));
+        assert(hk_weather::ParseMrsJson(mrs_json, &live.astro_tide.moon_today));
+        assert(hk_weather::ParseLiveTideCsv(live_csv, &live.astro_tide));
+
+        assert(live.astro_tide.has_hlt && live.astro_tide.extreme_count == 4);
+        assert(live.astro_tide.extremes[0].is_high && live.astro_tide.extremes[0].time_hhmm == "01:43");
+        assert(!live.astro_tide.extremes[1].is_high && live.astro_tide.extremes[1].time_hhmm == "08:02");
+        assert(live.astro_tide.extremes[2].is_high && live.astro_tide.extremes[2].time_hhmm == "15:31");
+        assert(!live.astro_tide.extremes[3].is_high && live.astro_tide.extremes[3].time_hhmm == "19:39");
+        assert(live.astro_tide.has_hhot && live.astro_tide.hourly_m[0] > 2.0f && live.astro_tide.hourly_m[7] < 0.85f);
+        assert(live.astro_tide.moon_today.from_hko_api);
+        assert(live.astro_tide.moon_today.moonrise_hhmm.empty());  // No moonrise day handled cleanly
+        assert(live.astro_tide.moon_today.transit_hhmm == "05:35");
+        assert(live.astro_tide.moon_today.moonset_hhmm == "11:40");
+        assert(live.astro_tide.moon_today.phase_index == 6);  // Last Quarter on 2026-12-30
+        assert(live.astro_tide.has_live_tides && live.astro_tide.live_stations[0].valid);
+        assert(live.astro_tide.live_stations[6].maintenance && !live.astro_tide.live_stations[6].valid);
+
+        float eval_h = 0.0f;
+        int trend = 0;
+        assert(hk_weather::EvaluateAstroTideAtMinute(live.astro_tide, 13 * 60 + 20, &eval_h, &trend));
+        assert(eval_h > 1.50f && eval_h < 1.65f && trend > 0);  // Rising toward 15:31 high tide
+
+        // Verify district -> nearest tide station mapping
+        assert(NearestTideStationForDistrict(static_cast<int>(HkDistrictId::kYauTsimMong)) == 0);  // QUB
+        assert(NearestTideStationForDistrict(static_cast<int>(HkDistrictId::kTaiPo)) == 1);        // TPK
+        assert(NearestTideStationForDistrict(static_cast<int>(HkDistrictId::kSaiKung)) == 2);      // TMW
+        assert(NearestTideStationForDistrict(static_cast<int>(HkDistrictId::kYuenLong)) == 3);     // TBT
+        assert(NearestTideStationForDistrict(static_cast<int>(HkDistrictId::kIslands)) == 5);      // TAO
+
+        // Render Page 6 previews (TC + EN, Mode 0 Tide Waveform & Moon + Mode 1 7-Stations & Astro)
+        HkDeviceStatus p6_dev = dev;
+        p6_dev.year = 2026;
+        p6_dev.month = 12;
+        p6_dev.day = 30;
+        p6_dev.clock_hhmm = "13:20";
+        p6_dev.date_label = "12/30";
+        p6_dev.language = HkLanguage::kTc;
+
+        HkUiState p6_state;
+        p6_state.current_page = HkPage::kAstroTide;
+        p6_state.tide_stations_mode = false;
+        ui.RenderPage(canvas, live, p6_dev, p6_state);
+        SaveCanvasPng(canvas, out_dir + "/page6_astro_tide_wave.png");
+
+        p6_state.tide_stations_mode = true;
+        ui.RenderPage(canvas, live, p6_dev, p6_state);
+        SaveCanvasPng(canvas, out_dir + "/page6_astro_tide_stations.png");
+
+        en_live.astro_tide = live.astro_tide;
+        p6_dev.language = HkLanguage::kEn;
+        p6_state.tide_stations_mode = false;
+        ui.RenderPage(canvas, en_live, p6_dev, p6_state);
+        SaveCanvasPng(canvas, out_dir + "/en_page6_astro_tide_wave.png");
+
+        p6_state.tide_stations_mode = true;
+        ui.RenderPage(canvas, en_live, p6_dev, p6_state);
+        SaveCanvasPng(canvas, out_dir + "/en_page6_astro_tide_stations.png");
+
+        std::printf("PAGE 6 (HKO HLT + HHOT + MRS + Live Tide CSV + Meeus Moon) assertions PASSED!\n");
+    }
+
+    // 9. Unit tests & PNG renders for Page 5 (風暴路徑圖: HKO tc_list.xml + hko_tctrack_{id}.xml)
+    {
+        // Calm-season empty XML list
+        std::vector<hk_weather::HkTcListEntry> empty_list;
+        assert(hk_weather::ParseTcListXml(
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?><TropicalCycloneList></TropicalCycloneList>",
+            &empty_list));
+        assert(empty_list.empty());
+        assert(!hk_weather::ParseTcListXml("<html>Not XML</html>", &empty_list));
+
+        // Active tropical cyclone list (exact HKO schema)
+        const std::string tc_list_xml = R"XML(<?xml version="1.0" encoding="utf-8"?>
+<TropicalCycloneList>
+  <TropicalCyclone>
+    <TropicalCycloneID>2618</TropicalCycloneID>
+    <TropicalCycloneChineseName>玉兔</TropicalCycloneChineseName>
+    <TropicalCycloneEnglishName>YUTU</TropicalCycloneEnglishName>
+    <TropicalCycloneURL>https://www.weather.gov.hk/wxinfo/currwx/hko_tctrack_2618.xml</TropicalCycloneURL>
+  </TropicalCyclone>
+</TropicalCycloneList>)XML";
+
+        std::vector<hk_weather::HkTcListEntry> entries;
+        assert(hk_weather::ParseTcListXml(tc_list_xml, &entries));
+        assert(entries.size() == 1);
+        assert(entries[0].id == "2618");
+        assert(entries[0].tc_name == "玉兔");
+        assert(entries[0].en_name == "YUTU");
+        assert(entries[0].track_url == "https://www.weather.gov.hk/wxinfo/currwx/hko_tctrack_2618.xml");
+
+        // Realistic South China Sea approaching Super Typhoon track XML (UTC timestamps -> HKT)
+        const std::string tc_track_xml = R"XML(<?xml version="1.0" encoding="utf-8"?>
+<TropicalCycloneTrack>
+  <BulletinHeader>
+    <BulletinName>Tropical Cyclone Track Information</BulletinName>
+    <BulletinType>TCTI</BulletinType>
+    <BulletinTime>2026-09-02T05:00:00+08:00</BulletinTime>
+  </BulletinHeader>
+  <WeatherReport>
+    <TropicalCycloneName>YUTU</TropicalCycloneName>
+    <PastInformation>
+      <Index>1</Index>
+      <Intensity>Super Typhoon</Intensity>
+      <MaximumWind>195km/h</MaximumWind>
+      <Time>2026-08-30T18:00:00+00:00</Time>
+      <Latitude>17.80N</Latitude>
+      <Longitude>124.20E</Longitude>
+    </PastInformation>
+    <PastInformation>
+      <Index>2</Index>
+      <Latitude>18.45N</Latitude>
+      <Longitude>122.40E</Longitude>
+    </PastInformation>
+    <PastInformation>
+      <Index>3</Index>
+      <Intensity>Super Typhoon</Intensity>
+      <MaximumWind>185km/h</MaximumWind>
+      <Time>2026-08-31T18:00:00+00:00</Time>
+      <Latitude>19.10N</Latitude>
+      <Longitude>120.50E</Longitude>
+    </PastInformation>
+    <PastInformation>
+      <Index>4</Index>
+      <Intensity>Severe Typhoon</Intensity>
+      <MaximumWind>175km/h</MaximumWind>
+      <Time>2026-09-01T06:00:00+00:00</Time>
+      <Latitude>20.00N</Latitude>
+      <Longitude>118.40E</Longitude>
+    </PastInformation>
+    <PastInformation>
+      <Index>5</Index>
+      <Latitude>20.85N</Latitude>
+      <Longitude>116.80E</Longitude>
+    </PastInformation>
+    <AnalysisInformation>
+      <Index>1</Index>
+      <Intensity>Super Typhoon</Intensity>
+      <MaximumWind>185km/h</MaximumWind>
+      <Time>2026-09-01T21:00:00+00:00</Time>
+      <Latitude>21.60N</Latitude>
+      <Longitude>115.20E</Longitude>
+    </AnalysisInformation>
+    <ForecastInformation>
+      <Index>1</Index>
+      <Latitude>22.05N</Latitude>
+      <Longitude>114.40E</Longitude>
+    </ForecastInformation>
+    <ForecastInformation>
+      <Index>2</Index>
+      <Intensity>Severe Typhoon</Intensity>
+      <MaximumWind>165km/h</MaximumWind>
+      <Time>2026-09-02T09:00:00+00:00</Time>
+      <Latitude>22.40N</Latitude>
+      <Longitude>113.50E</Longitude>
+    </ForecastInformation>
+    <ForecastInformation>
+      <Index>3</Index>
+      <Intensity>Typhoon</Intensity>
+      <MaximumWind>120km/h</MaximumWind>
+      <Time>2026-09-02T21:00:00+00:00</Time>
+      <Latitude>23.10N</Latitude>
+      <Longitude>111.60E</Longitude>
+    </ForecastInformation>
+    <ForecastInformation>
+      <Index>4</Index>
+      <Intensity>Severe Tropical Storm</Intensity>
+      <MaximumWind>90km/h</MaximumWind>
+      <Time>2026-09-03T09:00:00+00:00</Time>
+      <Latitude>23.70N</Latitude>
+      <Longitude>109.70E</Longitude>
+    </ForecastInformation>
+    <ForecastInformation>
+      <Index>5</Index>
+      <Intensity>Tropical Depression</Intensity>
+      <MaximumWind>--</MaximumWind>
+      <Time>2026-09-04T09:00:00+00:00</Time>
+      <Latitude>24.10N</Latitude>
+      <Longitude>107.80E</Longitude>
+    </ForecastInformation>
+  </WeatherReport>
+</TropicalCycloneTrack>)XML";
+
+        HkWeatherData::TcStorm storm_parsed;
+        assert(hk_weather::ParseTcTrackXml(tc_track_xml, entries[0].id,
+                                           entries[0].tc_name, entries[0].en_name,
+                                           &storm_parsed));
+        assert(storm_parsed.valid);
+        assert(storm_parsed.bulletin_time == "09/02 05:00");
+        assert(storm_parsed.current.time_hkt_short == "09/02 05:00");
+        assert(storm_parsed.current.intensity == 7);  // Super Typhoon
+        assert(storm_parsed.current.wind_kmh == 185);
+        assert(storm_parsed.past.size() == 5);
+        assert(storm_parsed.past[0].is_key_fix && storm_parsed.past[0].time_hkt_short == "08/31 02:00");
+        assert(!storm_parsed.past[1].is_key_fix);  // Interpolated spline point
+        assert(storm_parsed.forecast.size() == 5);
+        assert(!storm_parsed.forecast[0].is_key_fix);
+        assert(storm_parsed.forecast[1].is_key_fix && storm_parsed.forecast[1].time_hkt_short == "09/02 17:00");
+        assert(storm_parsed.forecast[4].wind_kmh == 0);  // "--" -> 0
+        assert(storm_parsed.dist_hk_km > 100 && storm_parsed.dist_hk_km < 160);
+        assert(storm_parsed.cpa_km < 80);  // Direct approach near Pearl River Estuary
+        assert(DistanceKmFromHk(22.3019f, 114.1742f) == 0);
+        const int east_km = DistanceKmFromHk(22.3019f, 118.0f);
+        assert(east_km > 380 && east_km < 410);
+
+        // Attach parsed storm to TC & EN typhoon datasets (which already carry TC8NE & flw_tc_info)
+        typhoon.tc_track.checked = true;
+        typhoon.tc_track.check_time = "06:15";
+        typhoon.tc_track.storms.clear();
+        typhoon.tc_track.storms.push_back(storm_parsed);
+
+        en_typhoon.tc_track = typhoon.tc_track;
+
+        HkDeviceStatus tc_dev = dev;
+        tc_dev.year = 2026;
+        tc_dev.month = 9;
+        tc_dev.day = 2;
+        tc_dev.date_label = "09/02";
+        tc_dev.clock_hhmm = "06:18";
+        tc_dev.storm_fast_poll_active = true;
+        tc_dev.language = HkLanguage::kTc;
+
+        HkUiState tc_state;
+        tc_state.current_page = HkPage::kStormTrack;
+        tc_state.tc_detail_mode = false;
+        ui.RenderPage(canvas, typhoon, tc_dev, tc_state);
+        SaveCanvasPng(canvas, out_dir + "/page5_storm_track_active.png");
+
+        tc_state.tc_detail_mode = true;
+        ui.RenderPage(canvas, typhoon, tc_dev, tc_state);
+        SaveCanvasPng(canvas, out_dir + "/page5_storm_track_detail.png");
+
+        tc_dev.language = HkLanguage::kEn;
+        tc_state.tc_detail_mode = false;
+        ui.RenderPage(canvas, en_typhoon, tc_dev, tc_state);
+        SaveCanvasPng(canvas, out_dir + "/en_page5_storm_track_active.png");
+
+        tc_state.tc_detail_mode = true;
+        ui.RenderPage(canvas, en_typhoon, tc_dev, tc_state);
+        SaveCanvasPng(canvas, out_dir + "/en_page5_storm_track_detail.png");
+
+        std::printf("PAGE 5 (HKO TC Track XML + SCS Coastlines + CPA) assertions PASSED! (dist=%dkm, cpa=%dkm)\n",
+                    storm_parsed.dist_hk_km, storm_parsed.cpa_km);
+    }
 
     return 0;
 }

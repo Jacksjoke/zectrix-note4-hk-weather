@@ -1,1 +1,1 @@
-9a06dd03147e7a3fc9990035f84308d8f5ec58883fd0b08cf6edcfc29506cb4a  release/zectrix-note4-hk-weather-merged.bin
+535d1d7a1db331735022bee2b72a3436e0c962fdf88e323396607288a16e52ff  zectrix-note4-hk-weather-merged.bin

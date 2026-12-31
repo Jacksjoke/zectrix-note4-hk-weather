@@ -655,6 +655,137 @@ std::string ExtractIsoMMDD(const std::string& iso) {
     return "";
 }
 
+namespace {
+
+// Howard Hinnant's exact civil-date-to-days-since-1970-01-01 conversion (UTC, no TZ dependency).
+int64_t DaysFromCivil(int y, int m, int d) {
+    y -= (m <= 2) ? 1 : 0;
+    const int64_t era = (y >= 0 ? y : y - 399) / 400;
+    const unsigned yoe = static_cast<unsigned>(y - era * 400);
+    const unsigned doy = (153u * static_cast<unsigned>(m + (m > 2 ? -3 : 9)) + 2u) / 5u +
+                         static_cast<unsigned>(d) - 1u;
+    const unsigned doe = yoe * 365u + yoe / 4u - yoe / 100u + doy;
+    return era * 146097LL + static_cast<int64_t>(doe) - 719468LL;
+}
+
+bool ParseFixedDigits(const char* s, int count, int* out) {
+    int val = 0;
+    for (int i = 0; i < count; ++i) {
+        if (s[i] < '0' || s[i] > '9') return false;
+        val = val * 10 + (s[i] - '0');
+    }
+    *out = val;
+    return true;
+}
+
+int ParseHttpMonth(const char* mon) {
+    static constexpr const char* kMonths[12] = {
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+        "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    };
+    for (int i = 0; i < 12; ++i) {
+        if (std::tolower(static_cast<unsigned char>(mon[0])) ==
+                std::tolower(static_cast<unsigned char>(kMonths[i][0])) &&
+            std::tolower(static_cast<unsigned char>(mon[1])) ==
+                std::tolower(static_cast<unsigned char>(kMonths[i][1])) &&
+            std::tolower(static_cast<unsigned char>(mon[2])) ==
+                std::tolower(static_cast<unsigned char>(kMonths[i][2]))) {
+            return i + 1;
+        }
+    }
+    return 0;
+}
+
+}  // namespace
+
+bool ParseHttpDateUtc(const std::string& http_date, int64_t* out_epoch_utc) {
+    if (!out_epoch_utc) return false;
+    // Standard IMF-fixdate (RFC 7231): "Tue, 29 Dec 2026 16:16:43 GMT"
+    size_t pos = http_date.find(',');
+    pos = (pos == std::string::npos) ? 0 : pos + 1;
+    while (pos < http_date.size() && http_date[pos] == ' ') ++pos;
+
+    int day = 0, year = 0, hour = 0, min = 0, sec = 0;
+    // Day: 1 or 2 digits
+    if (pos >= http_date.size() || !std::isdigit(static_cast<unsigned char>(http_date[pos]))) {
+        return false;
+    }
+    while (pos < http_date.size() && std::isdigit(static_cast<unsigned char>(http_date[pos]))) {
+        day = day * 10 + (http_date[pos] - '0');
+        ++pos;
+    }
+    while (pos < http_date.size() && http_date[pos] == ' ') ++pos;
+    if (pos + 3 > http_date.size()) return false;
+    const int month = ParseHttpMonth(http_date.c_str() + pos);
+    if (month < 1 || month > 12) return false;
+    pos += 3;
+    while (pos < http_date.size() && http_date[pos] == ' ') ++pos;
+    if (pos + 4 > http_date.size() || !ParseFixedDigits(http_date.c_str() + pos, 4, &year)) {
+        return false;
+    }
+    pos += 4;
+    while (pos < http_date.size() && http_date[pos] == ' ') ++pos;
+    if (pos + 8 > http_date.size() || http_date[pos + 2] != ':' || http_date[pos + 5] != ':') {
+        return false;
+    }
+    if (!ParseFixedDigits(http_date.c_str() + pos, 2, &hour) ||
+        !ParseFixedDigits(http_date.c_str() + pos + 3, 2, &min) ||
+        !ParseFixedDigits(http_date.c_str() + pos + 6, 2, &sec)) {
+        return false;
+    }
+
+    if (year < 2024 || year > 2099 || day < 1 || day > 31 ||
+        hour < 0 || hour > 23 || min < 0 || min > 59 || sec < 0 || sec > 60) {
+        return false;
+    }
+    if (sec == 60) sec = 59;  // Leap second clamp
+    const int64_t days = DaysFromCivil(year, month, day);
+    *out_epoch_utc = days * 86400LL + static_cast<int64_t>(hour) * 3600LL +
+                     static_cast<int64_t>(min) * 60LL + static_cast<int64_t>(sec);
+    return *out_epoch_utc > 1700000000LL;
+}
+
+bool ParseIso8601EpochUtc(const std::string& iso, int64_t* out_epoch_utc) {
+    if (!out_epoch_utc || iso.size() < 19) return false;
+    if (iso[4] != '-' || iso[7] != '-' || (iso[10] != 'T' && iso[10] != ' ') ||
+        iso[13] != ':' || iso[16] != ':') {
+        return false;
+    }
+    int year = 0, month = 0, day = 0, hour = 0, min = 0, sec = 0;
+    if (!ParseFixedDigits(iso.c_str() + 0, 4, &year) ||
+        !ParseFixedDigits(iso.c_str() + 5, 2, &month) ||
+        !ParseFixedDigits(iso.c_str() + 8, 2, &day) ||
+        !ParseFixedDigits(iso.c_str() + 11, 2, &hour) ||
+        !ParseFixedDigits(iso.c_str() + 14, 2, &min) ||
+        !ParseFixedDigits(iso.c_str() + 17, 2, &sec)) {
+        return false;
+    }
+    if (year < 2024 || year > 2099 || month < 1 || month > 12 || day < 1 || day > 31 ||
+        hour < 0 || hour > 23 || min < 0 || min > 59 || sec < 0 || sec > 60) {
+        return false;
+    }
+    if (sec == 60) sec = 59;
+
+    // Default HKO timezone offset (+08:00) unless explicit Z or +/-HH:MM is present.
+    int tz_offset_sec = 8 * 3600;
+    if (iso.size() > 19) {
+        if (iso[19] == 'Z' || iso[19] == 'z') {
+            tz_offset_sec = 0;
+        } else if ((iso[19] == '+' || iso[19] == '-') && iso.size() >= 25 && iso[22] == ':') {
+            int tzh = 0, tzm = 0;
+            if (ParseFixedDigits(iso.c_str() + 20, 2, &tzh) &&
+                ParseFixedDigits(iso.c_str() + 23, 2, &tzm)) {
+                tz_offset_sec = (tzh * 3600 + tzm * 60) * (iso[19] == '-' ? -1 : 1);
+            }
+        }
+    }
+    const int64_t days = DaysFromCivil(year, month, day);
+    const int64_t local_sec = days * 86400LL + static_cast<int64_t>(hour) * 3600LL +
+                              static_cast<int64_t>(min) * 60LL + static_cast<int64_t>(sec);
+    *out_epoch_utc = local_sec - static_cast<int64_t>(tz_offset_sec);
+    return *out_epoch_utc > 1700000000LL;
+}
+
 bool ParseRhrreadJson(const std::string& json, HkWeatherData* out) {
     if (!out) return false;
     JsonVal root;
@@ -1212,7 +1343,7 @@ void FinalizeWeatherData(HkWeatherData* data) {
     }
     data->warning_signature = std::move(sig);
 
-    // Ensure Page 5 (日出日落) always has valid today & tomorrow sun times.
+    // Ensure Page 6 (天文及潮位) always has valid today & tomorrow sun times.
     int base_y = data->rhrread_year;
     int base_m = data->rhrread_month;
     int base_d = data->rhrread_day;
@@ -1238,6 +1369,22 @@ void FinalizeWeatherData(HkWeatherData* data) {
         if (data->sun_today.valid && data->sun_tomorrow.valid) {
             data->sun_tomorrow.daylight_delta_min =
                 data->sun_tomorrow.daylight_min - data->sun_today.daylight_min;
+        }
+
+        // Ensure Page 6 (天文及潮位) always has accurate Meeus lunar phase even offline.
+        if (!data->astro_tide.moon_today.valid ||
+            data->astro_tide.moon_today.year != base_y ||
+            data->astro_tide.moon_today.month != base_m ||
+            data->astro_tide.moon_today.day != base_d) {
+            const bool keep_mrs =
+                data->astro_tide.moon_today.from_hko_api &&
+                data->astro_tide.moon_today.year == base_y &&
+                data->astro_tide.moon_today.month == base_m &&
+                data->astro_tide.moon_today.day == base_d;
+            if (!keep_mrs) {
+                ComputeHkMoonPhase(base_y, base_m, base_d, 12 * 60,
+                                   &data->astro_tide.moon_today);
+            }
         }
     }
 }
@@ -1482,6 +1629,853 @@ bool ParseSrsJson(const std::string& json, HkSunDay* out) {
     }
 
     return false;
+}
+
+const char* MoonPhaseLabel(uint8_t phase_index, HkLanguage lang) {
+    static constexpr const char* kTc[8] = {
+        "新月", "峨眉月", "上弦月", "盈凸月",
+        "滿月", "虧凸月", "下弦月", "殘月",
+    };
+    static constexpr const char* kEn[8] = {
+        "New Moon", "Wax. Cres.", "First Qtr", "Wax. Gibb.",
+        "Full Moon", "Wan. Gibb.", "Last Qtr", "Wan. Cres.",
+    };
+    const uint8_t idx = static_cast<uint8_t>(phase_index % 8);
+    return (lang == HkLanguage::kEn) ? kEn[idx] : kTc[idx];
+}
+
+const char* TideRegimeLabel(uint8_t regime, HkLanguage lang) {
+    if (lang == HkLanguage::kEn) {
+        if (regime == 2) return "Spring Tide";
+        if (regime == 0) return "Neap Tide";
+        return "Mid Tide";
+    }
+    if (regime == 2) return "大潮";
+    if (regime == 0) return "小潮";
+    return "中潮";
+}
+
+void ComputeHkMoonPhase(int year, int month, int day, int minute_of_day_hkt, HkMoonDay* out) {
+    if (!out) return;
+    const bool prev_hko = out->from_hko_api && out->year == year &&
+                          out->month == month && out->day == day;
+    const std::string prev_rise = prev_hko ? out->moonrise_hhmm : "";
+    const std::string prev_tran = prev_hko ? out->transit_hhmm : "";
+    const std::string prev_set = prev_hko ? out->moonset_hhmm : "";
+
+    *out = HkMoonDay{};
+    out->valid = true;
+    out->from_hko_api = prev_hko;
+    out->year = year;
+    out->month = month;
+    out->day = day;
+    out->moonrise_hhmm = prev_rise;
+    out->transit_hhmm = prev_tran;
+    out->moonset_hhmm = prev_set;
+
+    char iso[32];
+    std::snprintf(iso, sizeof(iso), "%04u-%02u-%02u",
+                  static_cast<unsigned>(std::clamp(year, 0, 9999)),
+                  static_cast<unsigned>(std::clamp(month, 1, 12)),
+                  static_cast<unsigned>(std::clamp(day, 1, 31)));
+    out->date_iso = iso;
+
+    // Julian Day at (year, month, day, minute_of_day_hkt) converted to UTC (HKT = UTC+8).
+    const int clamped_min = std::clamp(minute_of_day_hkt, 0, 1440);
+    const double jd = static_cast<double>(DaysFromCivil(year, month, day)) + 2440587.5 +
+                      static_cast<double>(clamped_min - 480) / 1440.0;
+    const double T = (jd - 2451545.0) / 36525.0;
+
+    auto norm360 = [](double deg) -> double {
+        double r = std::fmod(deg, 360.0);
+        if (r < 0.0) r += 360.0;
+        return r;
+    };
+    constexpr double kDeg2Rad = 3.14159265358979323846 / 180.0;
+
+    // Meeus Astronomical Algorithms (Ch. 48) Moon elongation & illuminated fraction.
+    const double D = norm360(297.8501921 + 445267.1114034 * T);
+    const double M = norm360(357.5291092 + 35999.0502909 * T);
+    const double Mp = norm360(134.9633964 + 477198.8675055 * T);
+
+    const double d_rad = D * kDeg2Rad;
+    const double m_rad = M * kDeg2Rad;
+    const double mp_rad = Mp * kDeg2Rad;
+
+    const double corr = 6.289 * std::sin(mp_rad) - 2.100 * std::sin(m_rad) +
+                        1.274 * std::sin(2.0 * d_rad - mp_rad) +
+                        0.658 * std::sin(2.0 * d_rad) +
+                        0.214 * std::sin(2.0 * mp_rad) +
+                        0.110 * std::sin(d_rad);
+    const double phase_deg = norm360(D + corr);
+    const double i_rad = (180.0 - phase_deg) * kDeg2Rad;
+    const double illum = 0.5 * (1.0 + std::cos(i_rad));
+
+    const double phase_01 = phase_deg / 360.0;
+    out->phase_01 = static_cast<float>(phase_01);
+    out->illumination_pct = std::clamp(static_cast<int>(std::lround(illum * 100.0)), 0, 100);
+    out->lunar_age_days = static_cast<float>(phase_01 * 29.53058886);
+    out->phase_index = static_cast<uint8_t>(
+        static_cast<int>(std::floor(phase_01 * 8.0 + 0.5)) % 8);
+
+    const double dist_syzygy = std::min({phase_01, 1.0 - phase_01, std::fabs(phase_01 - 0.5)});
+    const double dist_quad = std::min(std::fabs(phase_01 - 0.25), std::fabs(phase_01 - 0.75));
+    if (dist_syzygy <= 0.085) {
+        out->tide_regime = 2;  // Spring Tide (大潮)
+    } else if (dist_quad <= 0.085) {
+        out->tide_regime = 0;  // Neap Tide (小潮)
+    } else {
+        out->tide_regime = 1;  // Moderate Tide (中潮)
+    }
+}
+
+namespace {
+
+// Parses "HH:MM" or 4-digit "HHMM" (as returned by HKO HLT) into minutes since 00:00.
+int ParseFlexibleHHMM(const std::string& raw, std::string* formatted_hhmm) {
+    // Strip leading/trailing spaces
+    size_t a = 0;
+    while (a < raw.size() && std::isspace(static_cast<unsigned char>(raw[a]))) ++a;
+    size_t b = raw.size();
+    while (b > a && std::isspace(static_cast<unsigned char>(raw[b - 1]))) --b;
+    const std::string s = raw.substr(a, b - a);
+    if (s.empty()) return -1;
+
+    int hh = -1, mm = -1;
+    if (s.find(':') != std::string::npos) {
+        const int mins = ParseHHMMMinutes(s);
+        if (mins < 0) return -1;
+        hh = mins / 60;
+        mm = mins % 60;
+    } else if (s.size() == 4 &&
+               std::isdigit(static_cast<unsigned char>(s[0])) &&
+               std::isdigit(static_cast<unsigned char>(s[1])) &&
+               std::isdigit(static_cast<unsigned char>(s[2])) &&
+               std::isdigit(static_cast<unsigned char>(s[3]))) {
+        hh = (s[0] - '0') * 10 + (s[1] - '0');
+        mm = (s[2] - '0') * 10 + (s[3] - '0');
+    } else {
+        return -1;
+    }
+    if (hh < 0 || hh > 23 || mm < 0 || mm > 59) return -1;
+    if (formatted_hhmm) {
+        *formatted_hhmm = FormatMinutesHHMM(hh * 60 + mm);
+    }
+    return hh * 60 + mm;
+}
+
+bool ParseTideFloat(const std::string& s, float* out_val) {
+    if (!out_val || s.empty()) return false;
+    char* end = nullptr;
+    const double v = std::strtod(s.c_str(), &end);
+    if (end == s.c_str() || !std::isfinite(v) || v < -1.0 || v > 8.0) {
+        return false;
+    }
+    *out_val = static_cast<float>(v);
+    return true;
+}
+
+}  // namespace
+
+bool ParseMrsJson(const std::string& json, HkMoonDay* out) {
+    if (!out) return false;
+    JsonVal root;
+    if (!JsonParser(json).Parse(&root) || !root.IsObject()) {
+        return false;
+    }
+
+    int date_col = 0;
+    int rise_col = 1;
+    int tran_col = 2;
+    int set_col = 3;
+
+    if (const JsonVal* fields = root.Find("fields"); fields && fields->IsArray()) {
+        for (size_t i = 0; i < fields->arr.size(); ++i) {
+            const std::string f = ToLowerAscii(fields->arr[i].AsString());
+            if (f.find("date") != std::string::npos || f.find("yyyy") != std::string::npos ||
+                f.find("日期") != std::string::npos) {
+                date_col = static_cast<int>(i);
+            } else if (f.find("rise") != std::string::npos || f.find("月出") != std::string::npos) {
+                rise_col = static_cast<int>(i);
+            } else if (f.find("tran") != std::string::npos || f.find("中天") != std::string::npos) {
+                tran_col = static_cast<int>(i);
+            } else if (f.find("set") != std::string::npos || f.find("月落") != std::string::npos) {
+                set_col = static_cast<int>(i);
+            }
+        }
+    }
+
+    const JsonVal* data_arr = root.Find("data");
+    if (!data_arr || !data_arr->IsArray() || data_arr->arr.empty()) {
+        return false;
+    }
+
+    for (const auto& row : data_arr->arr) {
+        if (!row.IsArray()) continue;
+        const int max_col = std::max({date_col, rise_col, tran_col, set_col});
+        if (static_cast<int>(row.arr.size()) <= max_col) continue;
+
+        const std::string date_s = row.arr[date_col].AsString();
+        std::string rise_fmt, tran_fmt, set_fmt;
+        ParseFlexibleHHMM(row.arr[rise_col].AsString(), &rise_fmt);
+        ParseFlexibleHHMM(row.arr[tran_col].AsString(), &tran_fmt);
+        ParseFlexibleHHMM(row.arr[set_col].AsString(), &set_fmt);
+
+        int y = 0, m = 0, d = 0;
+        const bool has_date = ParseIsoDateYMD(date_s, &y, &m, &d);
+        if (!has_date && rise_fmt.empty() && tran_fmt.empty() && set_fmt.empty()) {
+            continue;
+        }
+        if (has_date) {
+            ComputeHkMoonPhase(y, m, d, 12 * 60, out);
+        } else {
+            out->valid = true;
+            out->date_iso = date_s;
+        }
+        out->from_hko_api = true;
+        out->moonrise_hhmm = rise_fmt;
+        out->transit_hhmm = tran_fmt;
+        out->moonset_hhmm = set_fmt;
+        return true;
+    }
+    return false;
+}
+
+bool ParseHltJson(const std::string& json, const std::string& station_code,
+                  int year, HkAstroTideData* out) {
+    if (!out) return false;
+    JsonVal root;
+    if (!JsonParser(json).Parse(&root) || !root.IsObject()) {
+        return false;
+    }
+    const JsonVal* data_arr = root.Find("data");
+    if (!data_arr || !data_arr->IsArray() || data_arr->arr.empty()) {
+        return false;
+    }
+
+    for (const auto& row : data_arr->arr) {
+        if (!row.IsArray() || row.arr.size() < 4) continue;
+        const int mm = row.arr[0].AsInt(0);
+        const int dd = row.arr[1].AsInt(0);
+        if (mm < 1 || mm > 12 || dd < 1 || dd > 31) continue;
+
+        std::array<HkTideExtreme, 4> parsed = {};
+        int count = 0;
+        for (size_t col = 2; col + 1 < row.arr.size() && count < 4; col += 2) {
+            std::string hhmm;
+            const int tmin = ParseFlexibleHHMM(row.arr[col].AsString(), &hhmm);
+            float h_m = 0.0f;
+            if (tmin >= 0 && ParseTideFloat(row.arr[col + 1].AsString(), &h_m)) {
+                parsed[count].valid = true;
+                parsed[count].time_min = tmin;
+                parsed[count].time_hhmm = std::move(hhmm);
+                parsed[count].height_m = h_m;
+                ++count;
+            }
+        }
+        if (count == 0) continue;
+
+        std::sort(parsed.begin(), parsed.begin() + count,
+                  [](const HkTideExtreme& a, const HkTideExtreme& b) {
+                      return a.time_min < b.time_min;
+                  });
+
+        // Astronomical tides alternate High / Low sequentially across the day.
+        if (count >= 2) {
+            const bool first_is_high = (parsed[0].height_m > parsed[1].height_m);
+            for (int i = 0; i < count; ++i) {
+                parsed[i].is_high = (i % 2 == 0) ? first_is_high : !first_is_high;
+            }
+        } else {
+            parsed[0].is_high = (parsed[0].height_m >= 1.35f);
+        }
+
+        out->extremes = parsed;
+        out->extreme_count = count;
+        out->has_hlt = true;
+        if (!station_code.empty()) {
+            out->station_code = station_code;
+            const int idx = FindHkTideStationByNameOrCode(station_code.c_str());
+            if (idx >= 0) out->station_index = idx;
+        }
+        if (year >= 2000) out->tide_year = year;
+        out->tide_month = mm;
+        out->tide_day = dd;
+        return true;
+    }
+    return false;
+}
+
+bool ParseHhotJson(const std::string& json, const std::string& station_code,
+                   int year, HkAstroTideData* out) {
+    if (!out) return false;
+    JsonVal root;
+    if (!JsonParser(json).Parse(&root) || !root.IsObject()) {
+        return false;
+    }
+    const JsonVal* data_arr = root.Find("data");
+    if (!data_arr || !data_arr->IsArray() || data_arr->arr.empty()) {
+        return false;
+    }
+
+    for (const auto& row : data_arr->arr) {
+        if (!row.IsArray() || row.arr.size() < 26) continue;
+        const int mm = row.arr[0].AsInt(0);
+        const int dd = row.arr[1].AsInt(0);
+        if (mm < 1 || mm > 12 || dd < 1 || dd > 31) continue;
+
+        std::array<float, 24> vals = {};
+        std::array<bool, 24> ok = {};
+        int valid_cnt = 0;
+        for (int h = 0; h < 24; ++h) {
+            float v = 0.0f;
+            if (ParseTideFloat(row.arr[static_cast<size_t>(2 + h)].AsString(), &v)) {
+                vals[h] = v;
+                ok[h] = true;
+                ++valid_cnt;
+            }
+        }
+        if (valid_cnt < 20) continue;
+
+        // Fill any rare missing hourly slot smoothly from nearest valid readings
+        for (int h = 0; h < 24; ++h) {
+            if (ok[h]) continue;
+            int l = h - 1;
+            while (l >= 0 && !ok[l]) --l;
+            int r = h + 1;
+            while (r < 24 && !ok[r]) ++r;
+            if (l >= 0 && r < 24) vals[h] = 0.5f * (vals[l] + vals[r]);
+            else if (l >= 0) vals[h] = vals[l];
+            else if (r < 24) vals[h] = vals[r];
+        }
+
+        out->hourly_m = vals;
+        out->has_hhot = true;
+        if (!station_code.empty()) {
+            out->station_code = station_code;
+            const int idx = FindHkTideStationByNameOrCode(station_code.c_str());
+            if (idx >= 0) out->station_index = idx;
+        }
+        if (year >= 2000) out->tide_year = year;
+        out->tide_month = mm;
+        out->tide_day = dd;
+        return true;
+    }
+    return false;
+}
+
+bool ParseLiveTideCsv(const std::string& csv, HkAstroTideData* out) {
+    if (!out || csv.empty()) return false;
+
+    size_t pos = 0;
+    // Strip optional UTF-8 BOM
+    if (csv.size() >= 3 && static_cast<unsigned char>(csv[0]) == 0xEF &&
+        static_cast<unsigned char>(csv[1]) == 0xBB &&
+        static_cast<unsigned char>(csv[2]) == 0xBF) {
+        pos = 3;
+    }
+
+    auto trim = [](std::string s) -> std::string {
+        size_t a = 0;
+        while (a < s.size() && std::isspace(static_cast<unsigned char>(s[a]))) ++a;
+        size_t b = s.size();
+        while (b > a && std::isspace(static_cast<unsigned char>(s[b - 1]))) --b;
+        return s.substr(a, b - a);
+    };
+
+    std::array<HkLiveTideReading, kHkTideStationCount> readings = {};
+    std::string latest_time;
+    int matched = 0;
+
+    while (pos < csv.size()) {
+        size_t nl = csv.find('\n', pos);
+        if (nl == std::string::npos) nl = csv.size();
+        std::string line = trim(csv.substr(pos, nl - pos));
+        pos = (nl < csv.size()) ? nl + 1 : csv.size();
+        if (line.empty()) continue;
+
+        // Split 4 CSV columns: Station,Date,Time,Height(m)
+        std::vector<std::string> cols;
+        size_t cpos = 0;
+        while (cpos <= line.size()) {
+            size_t comma = line.find(',', cpos);
+            if (comma == std::string::npos) {
+                cols.push_back(trim(line.substr(cpos)));
+                break;
+            }
+            cols.push_back(trim(line.substr(cpos, comma - cpos)));
+            cpos = comma + 1;
+        }
+        if (cols.size() < 4) continue;
+
+        const int st_idx = FindHkTideStationByNameOrCode(cols[0].c_str());
+        if (st_idx < 0 || st_idx >= kHkTideStationCount) continue;
+
+        auto& r = readings[st_idx];
+        r.date_iso = cols[1];
+        std::string hhmm;
+        if (ParseFlexibleHHMM(cols[2], &hhmm) >= 0) {
+            r.time_hhmm = hhmm;
+            if (latest_time.empty()) latest_time = hhmm;
+        }
+        float h_m = 0.0f;
+        if (ParseTideFloat(cols[3], &h_m)) {
+            r.valid = true;
+            r.maintenance = false;
+            r.height_m = h_m;
+        } else {
+            r.valid = false;
+            r.maintenance = true;
+            r.height_m = 0.0f;
+        }
+        ++matched;
+    }
+
+    if (matched == 0) return false;
+    out->live_stations = readings;
+    out->has_live_tides = true;
+    if (!latest_time.empty()) {
+        out->live_update_time = latest_time;
+    }
+    return true;
+}
+
+bool EvaluateAstroTideAtMinute(const HkAstroTideData& td, int minute_of_day,
+                               float* out_height_m, int* out_trend) {
+    if (!out_height_m) return false;
+    const double t_min = static_cast<double>(std::clamp(minute_of_day, 0, 1440));
+
+    auto eval_h = [&](double m) -> double {
+        if (td.has_hhot) {
+            // Build 25-point hourly array h[0..24] for 00:00..24:00 HKT.
+            // HHOT provides 01:00..24:00 (indices 1..24); smoothly estimate 00:00 from 01:00/02:00.
+            double pts[25];
+            for (int i = 0; i < 24; ++i) pts[i + 1] = static_cast<double>(td.hourly_m[i]);
+            pts[0] = std::clamp(2.0 * pts[1] - pts[2], 0.0, 4.5);
+
+            const double hr = std::clamp(m / 60.0, 0.0, 24.0);
+            const int i1 = std::clamp(static_cast<int>(std::floor(hr)), 0, 23);
+            const int i0 = std::max(0, i1 - 1);
+            const int i2 = std::min(24, i1 + 1);
+            const int i3 = std::min(24, i1 + 2);
+            const double u = hr - static_cast<double>(i1);
+            const double u2 = u * u;
+            const double u3 = u2 * u;
+
+            // Catmull-Rom cubic spline through HKO's official hourly heights
+            const double p0 = pts[i0], p1 = pts[i1], p2 = pts[i2], p3 = pts[i3];
+            return 0.5 * ((2.0 * p1) +
+                          (-p0 + p2) * u +
+                          (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * u2 +
+                          (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * u3);
+        }
+        if (td.has_hlt && td.extreme_count >= 2) {
+            // Smooth raised-cosine bridge between consecutive HLT high/low tides
+            constexpr double kPi = 3.14159265358979323846;
+            const int n = td.extreme_count;
+            if (m <= td.extremes[0].time_min) {
+                const double span = std::max(60.0, static_cast<double>(td.extremes[1].time_min - td.extremes[0].time_min));
+                const double u = std::clamp((td.extremes[0].time_min - m) / span, 0.0, 1.0);
+                return td.extremes[0].height_m +
+                       (td.extremes[1].height_m - td.extremes[0].height_m) * 0.5 * (1.0 - std::cos(u * kPi));
+            }
+            if (m >= td.extremes[n - 1].time_min) {
+                const double span = std::max(60.0, static_cast<double>(td.extremes[n - 1].time_min - td.extremes[n - 2].time_min));
+                const double u = std::clamp((m - td.extremes[n - 1].time_min) / span, 0.0, 1.0);
+                return td.extremes[n - 1].height_m +
+                       (td.extremes[n - 2].height_m - td.extremes[n - 1].height_m) * 0.5 * (1.0 - std::cos(u * kPi));
+            }
+            for (int i = 0; i + 1 < n; ++i) {
+                if (m >= td.extremes[i].time_min && m <= td.extremes[i + 1].time_min) {
+                    const double span = std::max(1.0, static_cast<double>(td.extremes[i + 1].time_min - td.extremes[i].time_min));
+                    const double u = (m - td.extremes[i].time_min) / span;
+                    return td.extremes[i].height_m +
+                           (td.extremes[i + 1].height_m - td.extremes[i].height_m) * 0.5 * (1.0 - std::cos(u * kPi));
+                }
+            }
+        }
+        return -1.0;
+    };
+
+    const double h_now = eval_h(t_min);
+    if (h_now < -0.5) return false;
+    *out_height_m = static_cast<float>(h_now);
+    if (out_trend) {
+        const double h_prev = eval_h(std::max(0.0, t_min - 12.0));
+        const double h_next = eval_h(std::min(1440.0, t_min + 12.0));
+        *out_trend = (h_next >= h_prev) ? 1 : -1;
+    }
+    return true;
+}
+
+namespace {
+
+// Inverse of DaysFromCivil: exact days-since-1970-01-01 -> (year, month, day) (Howard Hinnant).
+void CivilFromDays(int64_t z, int* out_y, int* out_m, int* out_d) {
+    z += 719468LL;
+    const int64_t era = (z >= 0 ? z : z - 146096LL) / 146097LL;
+    const unsigned doe = static_cast<unsigned>(z - era * 146097LL);
+    const unsigned yoe = (doe - doe / 1460u + doe / 36524u - doe / 146096u) / 365u;
+    const int64_t y = static_cast<int64_t>(yoe) + era * 400LL;
+    const unsigned doy = doe - (365u * yoe + yoe / 4u - yoe / 100u);
+    const unsigned mp = (5u * doy + 2u) / 153u;
+    const unsigned d = doy - (153u * mp + 2u) / 5u + 1u;
+    const unsigned m = mp + (mp < 10u ? 3u : -9u);
+    if (out_y) *out_y = static_cast<int>(y + (m <= 2u ? 1 : 0));
+    if (out_m) *out_m = static_cast<int>(m);
+    if (out_d) *out_d = static_cast<int>(d);
+}
+
+std::string TrimXmlText(std::string s) {
+    size_t a = 0;
+    while (a < s.size() && std::isspace(static_cast<unsigned char>(s[a]))) ++a;
+    size_t b = s.size();
+    while (b > a && std::isspace(static_cast<unsigned char>(s[b - 1]))) --b;
+    return s.substr(a, b - a);
+}
+
+// Extract inner text of first <tag>...</tag> inside [start, end) of xml.
+bool ExtractXmlTag(const std::string& xml, size_t start, size_t end,
+                   const char* tag, std::string* out) {
+    const std::string open = std::string("<") + tag + ">";
+    const std::string close = std::string("</") + tag + ">";
+    const size_t p1 = xml.find(open, start);
+    if (p1 == std::string::npos || p1 >= end) return false;
+    const size_t content_start = p1 + open.size();
+    const size_t p2 = xml.find(close, content_start);
+    if (p2 == std::string::npos || p2 > end) return false;
+    if (out) {
+        *out = TrimXmlText(xml.substr(content_start, p2 - content_start));
+    }
+    return true;
+}
+
+uint8_t ParseTcIntensity(const std::string& raw) {
+    const std::string low = ToLowerAscii(raw);
+    if (low.find("super typhoon") != std::string::npos || raw.find("超強颱風") != std::string::npos) return 7;
+    if (low.find("severe typhoon") != std::string::npos || raw.find("強颱風") != std::string::npos) return 6;
+    if (low.find("severe tropical storm") != std::string::npos || raw.find("強烈熱帶風暴") != std::string::npos) return 4;
+    if (low.find("tropical storm") != std::string::npos || raw.find("熱帶風暴") != std::string::npos) return 3;
+    if (low.find("tropical depression") != std::string::npos || raw.find("熱帶低氣壓") != std::string::npos) return 2;
+    if (low.find("typhoon") != std::string::npos || raw.find("颱風") != std::string::npos) return 5;
+    if (low.find("extratropical") != std::string::npos || raw.find("溫帶") != std::string::npos) return 8;
+    if (low.find("low pressure") != std::string::npos || raw.find("低壓區") != std::string::npos) return 1;
+    return 0;
+}
+
+bool ParseTcCoord(const std::string& raw, bool is_lat, float* out_deg) {
+    if (!out_deg || raw.empty()) return false;
+    char* end = nullptr;
+    double v = std::strtod(raw.c_str(), &end);
+    if (end == raw.c_str() || !std::isfinite(v)) return false;
+    while (*end && std::isspace(static_cast<unsigned char>(*end))) ++end;
+    const char hemi = static_cast<char>(std::toupper(static_cast<unsigned char>(*end)));
+    if (is_lat) {
+        if (hemi == 'S') v = -std::fabs(v);
+        else if (hemi == 'N') v = std::fabs(v);
+        if (v < -90.0 || v > 90.0) return false;
+    } else {
+        if (hemi == 'W') v = -std::fabs(v);
+        else if (hemi == 'E') v = std::fabs(v);
+        if (v < -180.0 || v > 180.0) return false;
+    }
+    *out_deg = static_cast<float>(v);
+    return true;
+}
+
+int ParseTcWindKmh(const std::string& raw) {
+    if (raw.empty() || raw.find("--") != std::string::npos) return 0;
+    char* end = nullptr;
+    long v = std::strtol(raw.c_str(), &end, 10);
+    if (end == raw.c_str() || v < 0 || v > 400) return 0;
+    return static_cast<int>(v);
+}
+
+bool ParseIsoToUtcEpochAnyYear(const std::string& iso, int64_t* out_epoch) {
+    if (!out_epoch) return false;
+    if (ParseIso8601EpochUtc(iso, out_epoch)) return true;
+    if (iso.size() >= 19 && iso[4] == '-' && iso[7] == '-' &&
+        (iso[10] == 'T' || iso[10] == ' ') && iso[13] == ':' && iso[16] == ':') {
+        int y = 0, m = 0, d = 0, hh = 0, mm = 0, ss = 0;
+        if (ParseFixedDigits(iso.c_str(), 4, &y) &&
+            ParseFixedDigits(iso.c_str() + 5, 2, &m) &&
+            ParseFixedDigits(iso.c_str() + 8, 2, &d) &&
+            ParseFixedDigits(iso.c_str() + 11, 2, &hh) &&
+            ParseFixedDigits(iso.c_str() + 14, 2, &mm) &&
+            ParseFixedDigits(iso.c_str() + 17, 2, &ss)) {
+            int tz_sec = 0;
+            if (iso.size() >= 25 && (iso[19] == '+' || iso[19] == '-') && iso[22] == ':') {
+                int tzh = 0, tzm = 0;
+                if (ParseFixedDigits(iso.c_str() + 20, 2, &tzh) &&
+                    ParseFixedDigits(iso.c_str() + 23, 2, &tzm)) {
+                    tz_sec = (tzh * 3600 + tzm * 60) * (iso[19] == '-' ? -1 : 1);
+                }
+            }
+            const int64_t days = DaysFromCivil(y, m, d);
+            *out_epoch = days * 86400LL + hh * 3600LL + mm * 60LL + ss - tz_sec;
+            return true;
+        }
+    }
+    return false;
+}
+
+void FormatUtcEpochToHktShort(int64_t utc_epoch, std::string* out_mmdd_hhmm,
+                              std::string* out_day_only) {
+    const int64_t hkt_sec = utc_epoch + 8LL * 3600LL;
+    int64_t days = hkt_sec / 86400LL;
+    int64_t rem = hkt_sec % 86400LL;
+    if (rem < 0) {
+        rem += 86400LL;
+        --days;
+    }
+    int y = 0, m = 0, d = 0;
+    CivilFromDays(days, &y, &m, &d);
+    const unsigned hh = static_cast<unsigned>(rem / 3600LL);
+    const unsigned mm = static_cast<unsigned>((rem % 3600LL) / 60LL);
+    if (out_mmdd_hhmm) {
+        char buf[24];
+        std::snprintf(buf, sizeof(buf), "%02u/%02u %02u:%02u",
+                      static_cast<unsigned>(m), static_cast<unsigned>(d), hh, mm);
+        *out_mmdd_hhmm = buf;
+    }
+    if (out_day_only) {
+        char dbuf[12];
+        std::snprintf(dbuf, sizeof(dbuf), "%u", static_cast<unsigned>(d));
+        *out_day_only = dbuf;
+    }
+}
+
+void FormatIsoToHktShort(const std::string& iso, std::string* out_mmdd_hhmm,
+                         std::string* out_day_only) {
+    int64_t utc_epoch = 0;
+    if (!ParseIsoToUtcEpochAnyYear(iso, &utc_epoch)) return;
+    FormatUtcEpochToHktShort(utc_epoch, out_mmdd_hhmm, out_day_only);
+}
+
+bool ParseTcBlockPoint(const std::string& xml, size_t start, size_t end,
+                       HkWeatherData::TcPoint* out, int64_t* out_epoch_utc = nullptr) {
+    if (!out) return false;
+    std::string lat_s, lon_s;
+    if (!ExtractXmlTag(xml, start, end, "Latitude", &lat_s) ||
+        !ExtractXmlTag(xml, start, end, "Longitude", &lon_s)) {
+        return false;
+    }
+    float lat = 0.0f, lon = 0.0f;
+    if (!ParseTcCoord(lat_s, true, &lat) || !ParseTcCoord(lon_s, false, &lon)) {
+        return false;
+    }
+    out->lat = lat;
+    out->lon = lon;
+
+    std::string time_s, inten_s, wind_s;
+    if (ExtractXmlTag(xml, start, end, "Time", &time_s) && !time_s.empty()) {
+        out->is_key_fix = true;
+        int64_t ep = 0;
+        if (ParseIsoToUtcEpochAnyYear(time_s, &ep)) {
+            FormatUtcEpochToHktShort(ep, &out->time_hkt_short, &out->day_label);
+            if (out_epoch_utc) *out_epoch_utc = ep;
+        }
+    }
+    if (ExtractXmlTag(xml, start, end, "Intensity", &inten_s)) {
+        out->intensity = ParseTcIntensity(inten_s);
+    }
+    if (ExtractXmlTag(xml, start, end, "MaximumWind", &wind_s)) {
+        out->wind_kmh = ParseTcWindKmh(wind_s);
+    }
+    return true;
+}
+
+}  // namespace
+
+const char* TcIntensityLabel(uint8_t intensity, HkLanguage lang) {
+    static constexpr const char* kTc[9] = {
+        "熱帶氣旋", "低壓區", "熱帶低氣壓", "熱帶風暴",
+        "強烈熱帶風暴", "颱風", "強颱風", "超強颱風", "溫帶氣旋",
+    };
+    static constexpr const char* kEn[9] = {
+        "Trop. Cyclone", "Low Press.", "Trop. Dep.", "Trop. Storm",
+        "Sev. TS", "Typhoon", "Sev. TY", "Super TY", "Extratrop.",
+    };
+    const uint8_t idx = (intensity <= 8) ? intensity : 0;
+    return (lang == HkLanguage::kEn) ? kEn[idx] : kTc[idx];
+}
+
+const char* TcIntensityShortCode(uint8_t intensity) {
+    static constexpr const char* kCodes[9] = {
+        "TC", "LPA", "TD", "TS", "STS", "TY", "ST", "SuperT", "EL",
+    };
+    return kCodes[(intensity <= 8) ? intensity : 0];
+}
+
+bool ParseTcListXml(const std::string& xml, std::vector<HkTcListEntry>* out_entries) {
+    if (!out_entries) return false;
+    out_entries->clear();
+    if (xml.find("<TropicalCycloneList") == std::string::npos) {
+        return false;
+    }
+    size_t pos = 0;
+    const std::string open = "<TropicalCyclone>";
+    const std::string close = "</TropicalCyclone>";
+    while (true) {
+        const size_t p1 = xml.find(open, pos);
+        if (p1 == std::string::npos) break;
+        const size_t p2 = xml.find(close, p1 + open.size());
+        if (p2 == std::string::npos) break;
+
+        HkTcListEntry entry;
+        ExtractXmlTag(xml, p1, p2, "TropicalCycloneID", &entry.id);
+        ExtractXmlTag(xml, p1, p2, "TropicalCycloneChineseName", &entry.tc_name);
+        ExtractXmlTag(xml, p1, p2, "TropicalCycloneEnglishName", &entry.en_name);
+        ExtractXmlTag(xml, p1, p2, "TropicalCycloneURL", &entry.track_url);
+        if (!entry.track_url.empty()) {
+            out_entries->push_back(std::move(entry));
+        }
+        pos = p2 + close.size();
+    }
+    return true;
+}
+
+bool ParseTcTrackXml(const std::string& xml, const std::string& id,
+                     const std::string& tc_name, const std::string& en_name,
+                     HkWeatherData::TcStorm* out) {
+    if (!out || xml.find("<TropicalCycloneTrack") == std::string::npos) {
+        return false;
+    }
+    *out = HkWeatherData::TcStorm{};
+    out->id = id;
+    out->tc_name = tc_name;
+    out->en_name = en_name;
+
+    std::string btime;
+    if (ExtractXmlTag(xml, 0, xml.size(), "BulletinTime", &btime) && !btime.empty()) {
+        FormatIsoToHktShort(btime, &out->bulletin_time, nullptr);
+    }
+    std::string xml_name;
+    if (ExtractXmlTag(xml, 0, xml.size(), "TropicalCycloneName", &xml_name) && !xml_name.empty()) {
+        if (out->en_name.empty()) out->en_name = xml_name;
+        if (out->tc_name.empty()) out->tc_name = xml_name;
+    }
+
+    // Parse <PastInformation> blocks
+    {
+        size_t pos = 0;
+        const std::string open = "<PastInformation>";
+        const std::string close = "</PastInformation>";
+        while (true) {
+            const size_t p1 = xml.find(open, pos);
+            if (p1 == std::string::npos) break;
+            const size_t p2 = xml.find(close, p1 + open.size());
+            if (p2 == std::string::npos) break;
+            HkWeatherData::TcPoint pt;
+            if (ParseTcBlockPoint(xml, p1, p2, &pt)) {
+                out->past.push_back(std::move(pt));
+            }
+            pos = p2 + close.size();
+        }
+    }
+
+    // Parse <AnalysisInformation> (current latest center fix)
+    bool has_current = false;
+    int64_t cur_epoch_utc = 0;
+    {
+        const std::string open = "<AnalysisInformation>";
+        const std::string close = "</AnalysisInformation>";
+        const size_t p1 = xml.find(open);
+        const size_t p2 = (p1 != std::string::npos) ? xml.find(close, p1 + open.size()) : std::string::npos;
+        if (p1 != std::string::npos && p2 != std::string::npos) {
+            has_current = ParseTcBlockPoint(xml, p1, p2, &out->current, &cur_epoch_utc);
+            out->current.is_key_fix = true;
+        }
+    }
+
+    // Parse <ForecastInformation> blocks
+    std::vector<int64_t> fcst_epochs_utc;
+    {
+        size_t pos = 0;
+        const std::string open = "<ForecastInformation>";
+        const std::string close = "</ForecastInformation>";
+        while (true) {
+            const size_t p1 = xml.find(open, pos);
+            if (p1 == std::string::npos) break;
+            const size_t p2 = xml.find(close, p1 + open.size());
+            if (p2 == std::string::npos) break;
+            HkWeatherData::TcPoint pt;
+            int64_t ep = 0;
+            if (ParseTcBlockPoint(xml, p1, p2, &pt, &ep)) {
+                out->forecast.push_back(std::move(pt));
+                fcst_epochs_utc.push_back(ep);
+            }
+            pos = p2 + close.size();
+        }
+    }
+
+    if (!has_current) {
+        if (!out->past.empty()) {
+            out->current = out->past.back();
+            has_current = true;
+        } else if (!out->forecast.empty()) {
+            out->current = out->forecast.front();
+            cur_epoch_utc = fcst_epochs_utc.front();
+            has_current = true;
+        }
+    }
+    if (!has_current) return false;
+
+    out->valid = true;
+    out->dist_hk_km = DistanceKmFromHk(out->current.lat, out->current.lon);
+    out->bearing_from_hk_deg = BearingDegFromHk(out->current.lat, out->current.lon);
+
+    // Closest Point of Approach (CPA) across current + all forecast positions
+    out->cpa_km = out->dist_hk_km;
+    out->cpa_time_hkt = out->current.time_hkt_short;
+    int cpa_fcst_idx = -1;
+    for (size_t i = 0; i < out->forecast.size(); ++i) {
+        const int d = DistanceKmFromHk(out->forecast[i].lat, out->forecast[i].lon);
+        if (d < out->cpa_km) {
+            out->cpa_km = d;
+            cpa_fcst_idx = static_cast<int>(i);
+        }
+    }
+    if (cpa_fcst_idx >= 0) {
+        const auto& cpa_pt = out->forecast[static_cast<size_t>(cpa_fcst_idx)];
+        if (!cpa_pt.time_hkt_short.empty()) {
+            out->cpa_time_hkt = cpa_pt.time_hkt_short;
+        } else {
+            // Interpolate UTC epoch between bracketing timed fixes (current / forecast key fixes)
+            int prev_idx = -1;  // -1 represents out->current
+            int64_t prev_ep = cur_epoch_utc;
+            for (int j = cpa_fcst_idx - 1; j >= 0; --j) {
+                if (fcst_epochs_utc[static_cast<size_t>(j)] > 0) {
+                    prev_idx = j;
+                    prev_ep = fcst_epochs_utc[static_cast<size_t>(j)];
+                    break;
+                }
+            }
+            int next_idx = -1;
+            int64_t next_ep = 0;
+            for (size_t j = static_cast<size_t>(cpa_fcst_idx + 1); j < fcst_epochs_utc.size(); ++j) {
+                if (fcst_epochs_utc[j] > 0) {
+                    next_idx = static_cast<int>(j);
+                    next_ep = fcst_epochs_utc[j];
+                    break;
+                }
+            }
+            if (prev_ep > 0 && next_ep > prev_ep && next_idx > prev_idx) {
+                const double frac = static_cast<double>(cpa_fcst_idx - prev_idx) /
+                                    static_cast<double>(next_idx - prev_idx);
+                const int64_t interp_ep =
+                    prev_ep + static_cast<int64_t>(std::llround(frac * (next_ep - prev_ep)));
+                std::string mmdd_hhmm;
+                FormatUtcEpochToHktShort(interp_ep, &mmdd_hhmm, nullptr);
+                if (!mmdd_hhmm.empty()) {
+                    out->cpa_time_hkt = "~" + mmdd_hhmm;
+                }
+            } else if (next_idx >= 0 && !out->forecast[static_cast<size_t>(next_idx)].time_hkt_short.empty()) {
+                out->cpa_time_hkt = out->forecast[static_cast<size_t>(next_idx)].time_hkt_short;
+            }
+        }
+    }
+    return true;
 }
 
 }  // namespace hk_weather

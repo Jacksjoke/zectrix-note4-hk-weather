@@ -256,7 +256,112 @@ constexpr HkGeoPolygon kCoastPolygons[] = {
     {kPoToiPoly, sizeof(kPoToiPoly) / sizeof(kPoToiPoly[0]), true},
 };
 
+// All 7 Hong Kong Observatory real-time + astronomical (HLT/HHOT/ALL_en.csv) tide stations.
+constexpr HkTideStationMeta kTideStations[kHkTideStationCount] = {
+    {"QUB", "鰂魚涌", "Quarry Bay", "Quarry Bay"},
+    {"TPK", "大埔滘", "Tai Po Kau", "Tai Po Kau"},
+    {"TMW", "大廟灣", "Tai Miu Wan", "Tai Miu Wan"},
+    {"TBT", "尖鼻咀", "Tsim Bei Tsui", "Tsim Bei Tsui"},
+    {"SPW", "石壁",   "Shek Pik", "Shek Pik"},
+    {"TAO", "大澳",   "Tai O", "Tai O"},
+    {"WAG", "橫瀾島", "Waglan Island", "Waglan Isl."},
+};
+
+// Simplified accurate WGS84 regional coastlines for South China Sea & Western North Pacific
+// (Page 5 Storm Track Map: ~102E..136E, 10N..30N).
+constexpr HkGeoPoint kSouthChinaMainlandPoly[] = {
+    {102.0f, 32.0f}, {122.0f, 32.0f},
+    // Zhejiang / Fujian coast descending south-west
+    {121.8f, 30.0f}, {121.9f, 28.8f}, {120.7f, 27.6f}, {119.6f, 26.0f},
+    {119.1f, 25.0f}, {118.1f, 24.4f}, {117.3f, 23.6f},
+    // Guangdong coast (Shantou -> Shanwei -> Hong Kong -> Macau -> Zhanjiang -> Leizhou)
+    {116.7f, 23.3f}, {115.4f, 22.8f}, {114.6f, 22.6f}, {114.2f, 22.3f},
+    {113.5f, 22.2f}, {112.9f, 21.8f}, {111.9f, 21.5f}, {110.9f, 21.4f},
+    {110.4f, 20.9f}, {110.0f, 20.2f}, {109.7f, 20.7f}, {109.1f, 21.5f},
+    // Guangxi & Vietnam coast descending to central Vietnam
+    {108.0f, 21.5f}, {106.7f, 20.8f}, {105.9f, 19.6f}, {106.4f, 18.0f},
+    {107.6f, 16.5f}, {108.9f, 15.2f}, {109.3f, 13.0f}, {109.0f, 11.2f},
+    {106.8f, 10.2f}, {104.8f, 8.6f}, {102.0f, 8.6f},
+};
+
+constexpr HkGeoPoint kHainanPoly[] = {
+    {109.2f, 19.9f}, {110.2f, 20.1f}, {111.0f, 19.7f}, {110.6f, 18.8f},
+    {109.6f, 18.2f}, {108.7f, 18.5f}, {108.6f, 19.2f},
+};
+
+constexpr HkGeoPoint kTaiwanPoly[] = {
+    {121.5f, 25.3f}, {122.0f, 25.0f}, {121.7f, 24.0f}, {121.3f, 22.8f},
+    {120.8f, 21.9f}, {120.2f, 22.7f}, {120.1f, 23.6f}, {120.5f, 24.5f},
+    {121.0f, 25.1f},
+};
+
+constexpr HkGeoPoint kLuzonPoly[] = {
+    {120.6f, 18.5f}, {122.2f, 18.4f}, {122.5f, 17.0f}, {121.6f, 15.8f},
+    {122.3f, 14.3f}, {123.8f, 13.7f}, {124.1f, 12.6f}, {123.2f, 12.8f},
+    {122.0f, 13.8f}, {120.9f, 13.7f}, {120.1f, 14.8f}, {119.8f, 16.2f},
+    {120.3f, 17.3f},
+};
+
+constexpr HkGeoPoint kVisayasPoly[] = {
+    {121.8f, 12.0f}, {123.2f, 11.7f}, {125.4f, 12.1f}, {125.8f, 10.8f},
+    {124.2f, 10.0f}, {122.6f, 9.6f}, {121.9f, 10.7f},
+};
+
+constexpr HkGeoPoint kOkinawaPoly[] = {
+    {127.7f, 26.1f}, {128.3f, 26.8f}, {128.0f, 26.9f}, {127.6f, 26.3f},
+};
+
+constexpr HkGeoPolygon kScsPolygons[] = {
+    {kSouthChinaMainlandPoly, sizeof(kSouthChinaMainlandPoly) / sizeof(kSouthChinaMainlandPoly[0]), true},
+    {kHainanPoly, sizeof(kHainanPoly) / sizeof(kHainanPoly[0]), true},
+    {kTaiwanPoly, sizeof(kTaiwanPoly) / sizeof(kTaiwanPoly[0]), true},
+    {kLuzonPoly, sizeof(kLuzonPoly) / sizeof(kLuzonPoly[0]), true},
+    {kVisayasPoly, sizeof(kVisayasPoly) / sizeof(kVisayasPoly[0]), true},
+    {kOkinawaPoly, sizeof(kOkinawaPoly) / sizeof(kOkinawaPoly[0]), true},
+};
+
 }  // namespace
+
+const HkTideStationMeta& GetHkTideStationMeta(int index) {
+    const int clamped = std::clamp(index, 0, kHkTideStationCount - 1);
+    return kTideStations[clamped];
+}
+
+int FindHkTideStationByNameOrCode(const char* name_or_code) {
+    if (!name_or_code || name_or_code[0] == '\0') return -1;
+    for (int i = 0; i < kHkTideStationCount; ++i) {
+        if (EqualsIgnoreCase(name_or_code, kTideStations[i].code) ||
+            EqualsIgnoreCase(name_or_code, kTideStations[i].en_name) ||
+            std::strcmp(name_or_code, kTideStations[i].tc_name) == 0) {
+            return i;
+        }
+    }
+    for (int i = 0; i < kHkTideStationCount; ++i) {
+        if (ContainsIgnoreCase(name_or_code, kTideStations[i].en_name) ||
+            std::strstr(name_or_code, kTideStations[i].tc_name) != nullptr) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+int NearestTideStationForDistrict(int district_index) {
+    switch (static_cast<HkDistrictId>(std::clamp(district_index, 0, kHkDistrictCount - 1))) {
+        case HkDistrictId::kNorth:
+        case HkDistrictId::kTaiPo:
+        case HkDistrictId::kShaTin:
+            return 1;  // TPK 大埔滘 (Tolo Harbour)
+        case HkDistrictId::kSaiKung:
+            return 2;  // TMW 大廟灣
+        case HkDistrictId::kTuenMun:
+        case HkDistrictId::kYuenLong:
+            return 3;  // TBT 尖鼻咀 (Deep Bay)
+        case HkDistrictId::kIslands:
+            return 5;  // TAO 大澳
+        default:
+            return 0;  // QUB 鰂魚涌 (Victoria Harbour reference)
+    }
+}
 
 const HkDistrictMeta& GetHkDistrictMeta(int index) {
     const int clamped = std::clamp(index, 0, kHkDistrictCount - 1);
@@ -295,6 +400,79 @@ const HkGeoPolygon* GetHkCoastPolygons(size_t* count) {
         *count = sizeof(kCoastPolygons) / sizeof(kCoastPolygons[0]);
     }
     return kCoastPolygons;
+}
+
+const HkGeoPolygon* GetScsCoastPolygons(size_t* count) {
+    if (count != nullptr) {
+        *count = sizeof(kScsPolygons) / sizeof(kScsPolygons[0]);
+    }
+    return kScsPolygons;
+}
+
+void ProjectGeoPoint(const HkMapViewport& vp, float lon, float lat,
+                     int* out_x, int* out_y) {
+    constexpr float kDeg2Rad = 3.14159265358979323846f / 180.0f;
+    const float mid_lat = 0.5f * (vp.lat_min + vp.lat_max);
+    const float lon_scale = std::max(0.5f, std::cos(mid_lat * kDeg2Rad));
+    const float geo_w = std::max(0.01f, (vp.lon_max - vp.lon_min) * lon_scale);
+    const float geo_h = std::max(0.01f, vp.lat_max - vp.lat_min);
+    const float sx = static_cast<float>(vp.width - 1) / geo_w;
+    const float sy = static_cast<float>(vp.height - 1) / geo_h;
+    const float scale = std::min(sx, sy);
+
+    const float used_w = geo_w * scale;
+    const float used_h = geo_h * scale;
+    const float off_x = vp.x + (vp.width - used_w) * 0.5f;
+    const float off_y = vp.y + (vp.height - used_h) * 0.5f;
+
+    const float px = off_x + (lon - vp.lon_min) * lon_scale * scale;
+    const float py = off_y + (vp.lat_max - lat) * scale;
+    if (out_x) *out_x = static_cast<int>(std::lround(px));
+    if (out_y) *out_y = static_cast<int>(std::lround(py));
+}
+
+int DistanceKmFromHk(float lat, float lon) {
+    constexpr double kDeg2Rad = 3.14159265358979323846 / 180.0;
+    constexpr double kEarthKm = 6371.0;
+    constexpr double kHkLat = 22.3019 * kDeg2Rad;
+    constexpr double kHkLon = 114.1742 * kDeg2Rad;
+    const double lat2 = static_cast<double>(lat) * kDeg2Rad;
+    const double lon2 = static_cast<double>(lon) * kDeg2Rad;
+    const double dlat = lat2 - kHkLat;
+    const double dlon = lon2 - kHkLon;
+    const double a = std::sin(dlat * 0.5) * std::sin(dlat * 0.5) +
+                     std::cos(kHkLat) * std::cos(lat2) *
+                         std::sin(dlon * 0.5) * std::sin(dlon * 0.5);
+    const double c = 2.0 * std::atan2(std::sqrt(a), std::sqrt(std::max(0.0, 1.0 - a)));
+    return static_cast<int>(std::lround(kEarthKm * c));
+}
+
+float BearingDegFromHk(float lat, float lon) {
+    constexpr double kDeg2Rad = 3.14159265358979323846 / 180.0;
+    constexpr double kRad2Deg = 180.0 / 3.14159265358979323846;
+    constexpr double kHkLat = 22.3019 * kDeg2Rad;
+    constexpr double kHkLon = 114.1742 * kDeg2Rad;
+    const double lat2 = static_cast<double>(lat) * kDeg2Rad;
+    const double lon2 = static_cast<double>(lon) * kDeg2Rad;
+    const double dlon = lon2 - kHkLon;
+    const double y = std::sin(dlon) * std::cos(lat2);
+    const double x = std::cos(kHkLat) * std::sin(lat2) -
+                     std::sin(kHkLat) * std::cos(lat2) * std::cos(dlon);
+    double brg = std::fmod(std::atan2(y, x) * kRad2Deg + 360.0, 360.0);
+    return static_cast<float>(brg);
+}
+
+const char* CompassDirectionLabel(float bearing_deg, HkLanguage lang) {
+    static constexpr const char* kTc[8] = {
+        "以北", "東北", "以東", "東南", "以南", "西南", "以西", "西北",
+    };
+    static constexpr const char* kEn[8] = {
+        "N", "NE", "E", "SE", "S", "SW", "W", "NW",
+    };
+    double d = std::fmod(static_cast<double>(bearing_deg), 360.0);
+    if (d < 0.0) d += 360.0;
+    const int idx = static_cast<int>(std::floor((d + 22.5) / 45.0)) % 8;
+    return (lang == HkLanguage::kEn) ? kEn[idx] : kTc[idx];
 }
 
 void ProjectHkPoint(const HkMapViewport& vp, float lon, float lat,

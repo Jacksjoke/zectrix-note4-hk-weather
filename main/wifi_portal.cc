@@ -355,6 +355,7 @@ bool WifiPortalManager::ConnectSta(const std::string& ssid,
 }
 
 void WifiPortalManager::DisconnectSta() {
+    StopSntpSync();
     sta_want_connect_.store(false);
     wifi_connected_.store(false);
     ip_addr_.clear();
@@ -382,52 +383,123 @@ void WifiPortalManager::InitTimezoneAndLoadRtc(RtcPcf8563* rtc) {
     // Hong Kong Time: UTC+8 (POSIX TZ sign is inverted: HKT-8)
     setenv("TZ", "HKT-8", 1);
     tzset();
+    LoadSystemClockFromRtc(rtc);
+}
 
+bool WifiPortalManager::LoadSystemClockFromRtc(RtcPcf8563* rtc) {
+    if (rtc == nullptr) return false;
+    std::tm local_tm = {};
+    if (!rtc->GetTime(local_tm)) {
+        return false;
+    }
+    const int year = local_tm.tm_year + 1900;
+    if (year < 2024 || year > 2099 ||
+        local_tm.tm_mon < 0 || local_tm.tm_mon > 11 ||
+        local_tm.tm_mday < 1 || local_tm.tm_mday > 31 ||
+        local_tm.tm_hour < 0 || local_tm.tm_hour > 23 ||
+        local_tm.tm_min < 0 || local_tm.tm_min > 59 ||
+        local_tm.tm_sec < 0 || local_tm.tm_sec > 59) {
+        ESP_LOGW(kTag, "Ignoring out-of-range PCF8563 RTC time");
+        return false;
+    }
+    local_tm.tm_isdst = 0;
+    const std::time_t epoch = std::mktime(&local_tm);
+    if (epoch <= 1700000000 || epoch >= 2500000000) {
+        return false;
+    }
+    timeval tv = {.tv_sec = epoch, .tv_usec = 0};
+    settimeofday(&tv, nullptr);
+    ESP_LOGD(kTag, "Loaded system clock from PCF8563 RTC: %04d-%02d-%02d %02d:%02d:%02d",
+             year, local_tm.tm_mon + 1, local_tm.tm_mday,
+             local_tm.tm_hour, local_tm.tm_min, local_tm.tm_sec);
+    return true;
+}
+
+bool WifiPortalManager::ApplyEpochAndSaveRtc(int64_t utc_epoch, RtcPcf8563* rtc,
+                                             const char* source) {
+    if (utc_epoch <= 1700000000LL || utc_epoch >= 2500000000LL) {
+        return false;
+    }
+    const std::time_t epoch = static_cast<std::time_t>(utc_epoch);
+    timeval tv = {.tv_sec = epoch, .tv_usec = 0};
+    settimeofday(&tv, nullptr);
+
+    std::tm local_tm = {};
+    localtime_r(&epoch, &local_tm);
+    if (local_tm.tm_year + 1900 < 2024) {
+        return false;
+    }
     if (rtc != nullptr) {
-        std::tm local_tm = {};
-        if (rtc->GetTime(local_tm) && local_tm.tm_year + 1900 >= 2024) {
-            local_tm.tm_isdst = 0;
-            const std::time_t epoch = std::mktime(&local_tm);
-            if (epoch > 1700000000) {
-                timeval tv = {.tv_sec = epoch, .tv_usec = 0};
-                settimeofday(&tv, nullptr);
-                ESP_LOGI(kTag, "Seeded system clock from PCF8563 RTC: %04d-%02d-%02d %02d:%02d",
+        if (!rtc->SetTime(local_tm)) {
+            ESP_LOGW(kTag, "Failed to write %s time to PCF8563 RTC",
+                     source ? source : "network");
+        }
+    }
+    ESP_LOGI(kTag, "Clock synced from %s (HKT): %04d-%02d-%02d %02d:%02d:%02d",
+             source ? source : "network",
+             local_tm.tm_year + 1900, local_tm.tm_mon + 1, local_tm.tm_mday,
+             local_tm.tm_hour, local_tm.tm_min, local_tm.tm_sec);
+    return true;
+}
+
+void WifiPortalManager::StartSntpSync() {
+    if (!wifi_connected_.load()) return;
+    if (sntp_started_) {
+        esp_sntp_stop();
+        sntp_started_ = false;
+    }
+    sntp_set_sync_status(SNTP_SYNC_STATUS_RESET);
+    esp_sntp_setoperatingmode(ESP_SNTP_OPMODE_POLL);
+    // Server 0: Hong Kong Observatory's official Hong Kong Time (HKT) atomic NTP server
+    esp_sntp_setservername(0, "stdtime.gov.hk");
+    esp_sntp_setservername(1, "pool.ntp.org");
+    esp_sntp_init();
+    sntp_started_ = true;
+}
+
+bool WifiPortalManager::WaitSntpAndSaveRtc(RtcPcf8563* rtc, uint32_t timeout_ms) {
+    if (!sntp_started_ || !wifi_connected_.load()) return false;
+
+    const TickType_t start = xTaskGetTickCount();
+    const TickType_t limit = pdMS_TO_TICKS(timeout_ms);
+    while (true) {
+        if (sntp_get_sync_status() == SNTP_SYNC_STATUS_COMPLETED) {
+            const std::time_t now = std::time(nullptr);
+            std::tm local_tm = {};
+            localtime_r(&now, &local_tm);
+            if (local_tm.tm_year + 1900 >= 2024) {
+                if (rtc != nullptr) {
+                    rtc->SetTime(local_tm);
+                }
+                ESP_LOGI(kTag, "HKO SNTP synced (stdtime.gov.hk, HKT): %04d-%02d-%02d %02d:%02d:%02d",
                          local_tm.tm_year + 1900, local_tm.tm_mon + 1, local_tm.tm_mday,
-                         local_tm.tm_hour, local_tm.tm_min);
+                         local_tm.tm_hour, local_tm.tm_min, local_tm.tm_sec);
+                return true;
             }
         }
+        if (timeout_ms == 0 || (xTaskGetTickCount() - start) >= limit) {
+            break;
+        }
+        vTaskDelay(pdMS_TO_TICKS(100));
+    }
+    ESP_LOGW(kTag, "HKO SNTP did not finish within %u ms (will fall back to HKO HTTPS Date)",
+             static_cast<unsigned>(timeout_ms));
+    return false;
+}
+
+void WifiPortalManager::StopSntpSync() {
+    if (sntp_started_) {
+        esp_sntp_stop();
+        sntp_started_ = false;
     }
 }
 
 bool WifiPortalManager::SyncSntpAndSaveRtc(RtcPcf8563* rtc, uint32_t timeout_ms) {
     if (!wifi_connected_.load()) return false;
-
-    if (!sntp_started_) {
-        esp_sntp_setoperatingmode(ESP_SNTP_OPMODE_POLL);
-        esp_sntp_setservername(0, "stdtime.gov.hk");
-        esp_sntp_setservername(1, "pool.ntp.org");
-        esp_sntp_init();
-        sntp_started_ = true;
-    }
-
-    const TickType_t start = xTaskGetTickCount();
-    const TickType_t limit = pdMS_TO_TICKS(timeout_ms);
-    while (xTaskGetTickCount() - start < limit) {
-        std::time_t now = std::time(nullptr);
-        std::tm local_tm = {};
-        localtime_r(&now, &local_tm);
-        if (local_tm.tm_year + 1900 >= 2024) {
-            if (rtc != nullptr) {
-                rtc->SetTime(local_tm);
-            }
-            ESP_LOGI(kTag, "SNTP synced (HKT): %04d-%02d-%02d %02d:%02d:%02d",
-                     local_tm.tm_year + 1900, local_tm.tm_mon + 1, local_tm.tm_mday,
-                     local_tm.tm_hour, local_tm.tm_min, local_tm.tm_sec);
-            return true;
-        }
-        vTaskDelay(pdMS_TO_TICKS(250));
-    }
-    return false;
+    StartSntpSync();
+    const bool ok = WaitSntpAndSaveRtc(rtc, timeout_ms);
+    StopSntpSync();
+    return ok;
 }
 
 bool WifiPortalManager::GetLocalClock(std::string* hhmm, std::string* mmdd,
@@ -729,8 +801,8 @@ esp_err_t WifiPortalManager::HandleRootGet(httpd_req_t* req) {
         "<div class='hero'><div class='htop'><div><h1>";
     html += en ? "ZECTRIX NOTE 4 HK Weather Setup" : "ZECTRIX NOTE 4 香港天氣設定";
     html += "</h1><p>";
-    html += en ? "① Local → ② 9-Day → ③ 18-Dist → ④ Storm → ⑤ Sun"
-               : "① 本區 → ② 九天 → ③ 十八區溫度 → ④ 大雨雷暴 → ⑤ 日出日落";
+    html += en ? "① Local → ② 9-Day → ③ 18-Dist Live Map → ④ Storm → ⑤ TC Track → ⑥ Astro & Tide"
+               : "① 本區 → ② 九天 → ③ 十八區實時地圖 → ④ 大雨雷暴 → ⑤ 風暴路徑圖 → ⑥ 天文潮位";
     html += "</p></div><div class='langbar'>"
             "<a class='lbtn";
     html += en ? "" : " on";

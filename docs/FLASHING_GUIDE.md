@@ -13,9 +13,9 @@
 
 | File | Source | Flash Offset | Size | SHA-256 |
 | :--- | :--- | :---: | ---: | :--- |
-| `release/zectrix-note4-hk-weather-merged.bin` | Tracked in Git & Release `v2.0.0` | **`0x0`** | `1,995,488` B (1.90 MiB) | `9a06dd03147e7a3fc9990035f84308d8f5ec58883fd0b08cf6edcfc29506cb4a` |
-| `build/zectrix_hk_weather.bin` | Generated locally via `idf.py build` | `0x10000` | `1,929,952` B (1.84 MiB) | `542fd7be659530daad998ea7b7cdd7baa9211bbe7a3026e70b899624c140211a` |
-| `build/bootloader/bootloader.bin` | Generated locally via `idf.py build` | `0x0` | `21,088` B (20.6 KiB) | `c8da755a240d81e081aad553c1bebd15695011bd1cdfc0730b8adeaee2d852ee` |
+| `release/zectrix-note4-hk-weather-merged.bin` | Tracked in Git (`v2.0.0`) | **`0x0`** | `2,044,288` B (1.95 MiB) | `535d1d7a1db331735022bee2b72a3436e0c962fdf88e323396607288a16e52ff` |
+| `build/zectrix_hk_weather.bin` | Generated locally via `idf.py build` | `0x10000` | `1,978,752` B (1.89 MiB) | `f1909650dd60e5a508354ea09c0d0c6dd6877edd7cbcffe9117120877e4c82d6` |
+| `build/bootloader/bootloader.bin` | Generated locally via `idf.py build` | `0x0` | `21,088` B (20.6 KiB) | `9475145b92ff944ac362254833fef6c44fc08afc4d2a291ab1a892fb7d5a5680` |
 | `build/partition_table/partition-table.bin` | Generated locally via `idf.py build` | `0x8000` | `3,072` B (3.0 KiB) | `1edad21a69d0791cb6fe8a4f47ea7c64cfd302031f8db2c9f68cdc9568ca124c` |
 
 > Note: `build/` is gitignored; run `idf.py build` (Option D) if you need the three individual partition `.bin` files.
@@ -97,8 +97,8 @@ If no Wi-Fi credentials were compiled in via `menuconfig`, the NOTE 4 automatica
 
 | Button | Short Click | Long Press |
 | :--- | :--- | :--- |
-| **DOWN (`GPIO18`)** | Next page (`① → ② → ③ → ④ → ⑤ → ①`) | **Hold 3.0 s:** Safe shutdown (cuts `GPIO17` battery latch) |
-| **UP (`GPIO39`)** | Previous page (`① → ⑤ → ④ → ③ → ② → ①`) | — |
-| **OK (`GPIO0`)** | Page ①: Sync · Page ②: Grid ↔ Chart · Page ③: Temp ↔ Rain · Page ④: Map ↔ Details · Page ⑤: Today ↔ Tomorrow | **Hold 1.5 s:** Open Settings Menu (District, **Language TC/EN**, Refresh, **Idle Auto-Switch 30s/60s/2m/5m/Off**, Alert Auto-Jump, Sync, Wi-Fi QR Portal) |
+| **DOWN (`GPIO18`)** | Next page (`① → ② → ③ → ④ → ⑤ → ⑥ → ①`) | **Hold 3.0 s:** Safe shutdown (cuts `GPIO17` battery latch) |
+| **UP (`GPIO39`)** | Previous page (`① → ⑥ → ⑤ → ④ → ③ → ② → ①`) | — |
+| **OK (`GPIO0`)** | Page ①: Sync · Page ②: Grid ↔ Chart · Page ③: Temp ↔ Rain · Page ④: Map ↔ Details · Page ⑤: Track Map ↔ TC Bulletin / Signal Scale · Page ⑥: Sky-Sea Horizon ↔ 7-Station Tide Map | **Hold 1.5 s:** Open Settings Menu (District, **Language TC/EN**, Refresh, **Idle Auto-Switch 30s/60s/2m/5m/Off**, Alert Auto-Jump, Sync, Wi-Fi QR Portal) |
 
-> **Idle Auto-Switch & Low-Power Light Sleep (`v2.0.0`):** Between updates, the NOTE 4 powers off Wi-Fi and enters ESP32-S3 Light Sleep (waking instantly on any `UP`/`DOWN`/`OK` press). When idle, all 5 pages rotate every **60 seconds** by default (or set **`30 min` refresh + `2–5 min` auto-switch** in Settings for the recommended balanced ~22–30 day battery life). Overnight (`00:00–06:30` HKT), rotation pauses and polling stretches to 60 min unless an active severe HKO warning triggers 5-min storm mode.
+> **Idle Auto-Switch & Low-Power Light Sleep (`v2.0.0`):** Between updates, the NOTE 4 powers off Wi-Fi and enters ESP32-S3 Light Sleep (waking instantly on any `UP`/`DOWN`/`OK` press). When idle, all 6 pages rotate every **60 seconds** by default (or set **`30 min` refresh + `2–5 min` auto-switch** in Settings for the recommended balanced ~22–30 day battery life). Overnight (`00:00–06:30` HKT), rotation pauses and polling stretches to 60 min unless an active severe HKO warning triggers 5-min storm mode.

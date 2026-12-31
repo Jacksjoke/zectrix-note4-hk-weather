@@ -34,7 +34,8 @@ namespace {
 
 constexpr char kTag[] = "hk_weather_app";
 constexpr int kMaxPartialBeforeFull = 6;
-constexpr int64_t kSntpResyncPeriodUs = 12LL * 3600LL * 1000000LL;  // Sync SNTP every 12h (RTC keeps time)
+constexpr int64_t kSntpResyncPeriodUs = 6LL * 3600LL * 1000000LL;   // Re-poll HKO stdtime.gov.hk every 6h; HKO HTTPS Date also syncs on every weather fetch!
+constexpr int64_t kTcCalmCheckPeriodUs = 3LL * 3600LL * 1000000LL;  // Check tc_list.xml every 3h when calm (every sync when TC active!)
 constexpr int64_t kMaxSleepSliceUs = 300LL * 1000000LL;             // Wake at least every 5 min
 constexpr TickType_t kMenuIdleTimeout = pdMS_TO_TICKS(90000);       // Auto-exit Settings after 90s idle
 
@@ -110,8 +111,8 @@ public:
             ConnectAndInitialSync(ui);
         }
 
-        // 7. Main 5-page circular dashboard event loop:
-        //    ① 本區天氣 -> ② 九天預報 -> ③ 十八區溫度 -> ④ 大雨及雷暴區域資訊 -> ⑤ 日出日落 -> ①
+        // 7. Main 6-page circular dashboard event loop:
+        //    ① 本區天氣 -> ② 九天預報 -> ③ 十八區實時地圖 -> ④ 大雨及雷暴區域資訊 -> ⑤ 風暴路徑圖 -> ⑥ 天文及潮位 -> ①
         HkUiState ui_state;
         ui_state.current_page = HkPage::kLocalWeather;
         ApplyWarningAlertTransition(&ui_state, true);
@@ -121,6 +122,11 @@ public:
         bool manual_grace_active = false;
 
         while (true) {
+            // Re-lock system clock to the onboard quartz PCF8563 RTC after Light Sleep
+            // so ESP32-S3's internal 150 kHz RC oscillator never drifts the displayed clock
+            // or the overnight quiet window boundary.
+            RefreshSystemClockFromRtc();
+
             const int64_t now_us = esp_timer_get_time();
             const bool quiet_night = !wx_.severe_warning_active && IsOvernightQuietWindow();
 
@@ -217,9 +223,12 @@ public:
                 if (wake_now_us - last_cycle_us >= cycle_us) {
                     manual_grace_active = false;
                     ui_state.current_page = NextHkPage(ui_state.current_page);
-                    if (ui_state.current_page == HkPage::kSunTimes) {
-                        // Show Today's live solar arc during unattended auto-rotation
-                        ui_state.sun_tomorrow_mode = false;
+                    if (ui_state.current_page == HkPage::kStormTrack) {
+                        // Show South China Sea Storm Track Map during unattended auto-rotation
+                        ui_state.tc_detail_mode = false;
+                    } else if (ui_state.current_page == HkPage::kAstroTide) {
+                        // Show 24h Tide Waveform + Sun/Moon during unattended auto-rotation
+                        ui_state.tide_stations_mode = false;
                     }
                     ESP_LOGI(kTag, "Idle auto-switch -> page %u (interval=%us)",
                              static_cast<unsigned>(ui_state.current_page) + 1,
@@ -243,7 +252,17 @@ private:
                                   &fonts_.num42);
     }
 
+    void RefreshSystemClockFromRtc() {
+        if (board_.rtc() == nullptr) return;
+        board_.SetPeripheralPower(true);
+        vTaskDelay(pdMS_TO_TICKS(5));
+        wifi_.LoadSystemClockFromRtc(board_.rtc());
+        board_.SetPeripheralPower(false);
+    }
+
     HkDeviceStatus BuildDeviceStatus() {
+        RefreshSystemClockFromRtc();
+
         HkDeviceStatus dev;
         const bool live_wifi = wifi_.IsConnected();
         dev.wifi_connected = live_wifi || last_wifi_ok_;
@@ -356,18 +375,53 @@ private:
         board_.DrainButtons();
     }
 
-    void SyncSntpIfNeeded(uint32_t timeout_ms) {
+    void SyncHkoTimeAndWeather(bool force_all_feeds) {
         const int64_t now_us = esp_timer_get_time();
-        if (has_sntp_ && (now_us - last_sntp_us_) < kSntpResyncPeriodUs) {
-            return;
+        const bool run_sntp =
+            force_all_feeds || !has_sntp_ || (now_us - last_sntp_us_) >= kSntpResyncPeriodUs;
+        const bool check_tc =
+            force_all_feeds || !wx_.tc_track.checked || !wx_.tc_track.storms.empty() ||
+            wx_.typhoon_signal > 0 || (now_us - last_tc_check_us_) >= kTcCalmCheckPeriodUs;
+
+        // Start official HKO SNTP (stdtime.gov.hk) in parallel with HTTPS weather fetches
+        // so NTP adds zero extra Wi-Fi active time in normal operation.
+        if (run_sntp) {
+            wifi_.StartSntpSync();
         }
-        // Briefly power I2C peripheral rail to write fresh SNTP time into PCF8563 RTC
+
+        int64_t hko_server_epoch = 0;
+        hko_.FetchAll(&wx_, cfg_.language, cfg_.home_district, check_tc, &hko_server_epoch);
+        if (check_tc && wx_.tc_track.checked) {
+            last_tc_check_us_ = esp_timer_get_time();
+        }
+
+        // Briefly power I2C peripheral rail to persist exact Hong Kong Observatory time
+        // into the onboard 32.768 kHz quartz PCF8563 RTC.
         board_.SetPeripheralPower(true);
         vTaskDelay(pdMS_TO_TICKS(10));
-        if (wifi_.SyncSntpAndSaveRtc(board_.rtc(), timeout_ms)) {
-            has_sntp_ = true;
-            last_sntp_us_ = esp_timer_get_time();
+
+        bool time_synced = false;
+        if (run_sntp) {
+            // If HKO HTTPS Date already succeeded, only give stdtime.gov.hk a short grace
+            // window (600 ms); otherwise wait up to 3.5 s for SNTP to finish.
+            const uint32_t wait_ms = (hko_server_epoch > 1700000000LL) ? 600 : 3500;
+            if (wifi_.WaitSntpAndSaveRtc(board_.rtc(), wait_ms)) {
+                has_sntp_ = true;
+                last_sntp_us_ = esp_timer_get_time();
+                time_synced = true;
+            }
+            wifi_.StopSntpSync();
         }
+
+        // Always lock to Hong Kong Observatory's live HTTPS server Date header (±1 s)
+        // on every sync where SNTP wasn't just completed (also covers networks blocking UDP 123).
+        if (!time_synced && hko_server_epoch > 1700000000LL) {
+            if (wifi_.ApplyEpochAndSaveRtc(hko_server_epoch, board_.rtc(),
+                                           "HKO HTTPS Date (data.weather.gov.hk)")) {
+                time_synced = true;
+            }
+        }
+
         board_.SetPeripheralPower(false);
     }
 
@@ -387,12 +441,11 @@ private:
             last_wifi_rssi_ = wifi_.GetRssi();
             last_wifi_ip_ = wifi_.GetIpAddress();
             ui.RenderSplash(canvas_,
-                            en ? "Wi-Fi connected, syncing time & HKO feeds..."
-                               : "Wi-Fi 已連線，正在同步時間及天文台資料…",
+                            en ? "Wi-Fi connected, syncing HKO time & feeds..."
+                               : "Wi-Fi 已連線，正在同步天文台時間及天氣…",
                             last_wifi_ip_.c_str(), cfg_.language);
             FlushFull();
-            SyncSntpIfNeeded(6000);
-            hko_.FetchAll(&wx_, cfg_.language);
+            SyncHkoTimeAndWeather(true);
             // Power off Wi-Fi radio immediately after sync to save ~20 mA during sleep!
             wifi_.DisconnectSta();
             last_sync_us_ = esp_timer_get_time();
@@ -409,7 +462,8 @@ private:
         board_.SetPeripheralPower(false);
     }
 
-    void SyncWeatherWithFeedback(const HkDashboardUi& ui, HkUiState* state) {
+    void SyncWeatherWithFeedback(const HkDashboardUi& ui, HkUiState* state,
+                                 bool force_tc_check = false) {
         const bool en = (cfg_.language == HkLanguage::kEn);
         board_.SetPowerLed(true);
         HkUiState busy_state = *state;
@@ -425,8 +479,7 @@ private:
             last_wifi_ok_ = true;
             last_wifi_rssi_ = wifi_.GetRssi();
             last_wifi_ip_ = wifi_.GetIpAddress();
-            SyncSntpIfNeeded(4000);
-            hko_.FetchAll(&wx_, cfg_.language);
+            SyncHkoTimeAndWeather(force_tc_check);
         } else {
             last_wifi_ok_ = false;
             last_wifi_rssi_ = -100;
@@ -444,7 +497,7 @@ private:
     void HandlePageOkAction(const HkDashboardUi& ui, HkUiState* state) {
         switch (state->current_page) {
             case HkPage::kLocalWeather:
-                SyncWeatherWithFeedback(ui, state);
+                SyncWeatherWithFeedback(ui, state, true);
                 RenderAndFlushDashboard(ui, *state, true);
                 break;
             case HkPage::kNineDayForecast:
@@ -459,8 +512,12 @@ private:
                 state->storm_detail_mode = !state->storm_detail_mode;
                 RenderAndFlushDashboard(ui, *state, true);
                 break;
-            case HkPage::kSunTimes:
-                state->sun_tomorrow_mode = !state->sun_tomorrow_mode;
+            case HkPage::kStormTrack:
+                state->tc_detail_mode = !state->tc_detail_mode;
+                RenderAndFlushDashboard(ui, *state, true);
+                break;
+            case HkPage::kAstroTide:
+                state->tide_stations_mode = !state->tide_stations_mode;
                 RenderAndFlushDashboard(ui, *state, true);
                 break;
             default:
@@ -503,7 +560,11 @@ private:
                 draw(false);
             } else if (ev.button == ZectrixButton::kOk) {
                 if (sel == 0) {
+                    const int prev_tide_st = NearestTideStationForDistrict(cfg_.home_district);
                     RunDistrictPicker(ui);
+                    if (NearestTideStationForDistrict(cfg_.home_district) != prev_tide_st) {
+                        need_sync = true;
+                    }
                     draw(true);
                 } else if (sel == 1) {
                     // Toggle Traditional Chinese <-> English and refresh HKO feeds on exit
@@ -658,6 +719,7 @@ private:
     std::string last_warning_sig_;
     int64_t last_sync_us_ = 0;
     int64_t last_sntp_us_ = 0;
+    int64_t last_tc_check_us_ = 0;
     bool has_sntp_ = false;
     bool last_wifi_ok_ = false;
     int last_wifi_rssi_ = -100;

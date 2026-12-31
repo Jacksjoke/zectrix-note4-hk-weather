@@ -34,16 +34,17 @@ Cancelled warnings (`actionCode == "CANCEL"`) are automatically excluded, and ac
 
 ---
 
-## 2. Visual Adaptation Across All 5 Pages
+## 2. Visual Adaptation Across All 6 Pages
 
 | Screen | Behavior When Warnings Are Active |
 | :--- | :--- |
-| **Top Header (All 5 Pages)** | Displays an inverted high-contrast warning badge (TC/EN localized, e.g. `⚠T8NE`, `⚠黑雨` / `⚠BLK`, `⚠紅雨` / `⚠RED`, `⚠雷暴` / `⚠TS`, `⚠大雨` / `⚠HVY`) beside the page title so alerts remain visible regardless of which page is open. |
+| **Top Header (All 6 Pages)** | Displays an inverted high-contrast warning badge (TC/EN localized, e.g. `⚠T8NE`, `⚠黑雨` / `⚠BLK`, `⚠紅雨` / `⚠RED`, `⚠雷暴` / `⚠TS`, `⚠大雨` / `⚠HVY`) beside the page title so alerts remain visible regardless of which page is open. |
 | **① 本區天氣 (Local Weather)** | Renders a high-contrast framed warning bar with up to **4** official monochrome emblems (`24×24 px`) and localized TC/EN short labels (plus active timestamp when 1–2 signals are active). When a Typhoon signal is active (`TC1`–`TC10`), automatically elevates live Tropical Cyclone bulletins (`flw.tcInfo` / `rhrread.tcmessage`) into the main forecast box. |
 | **② 九天預報 (9-Day Forecast)** | Retains the global `⚠` header chip while keeping all 9 days readable. |
-| **③ 十八區溫度 (18 Districts Temperature)** | Shows `⚠` header chip; press `OK` to switch from temperature to live 60-minute district rainfall (`mm`) with 3-tier severity badges (`10+` / `30+` / `70+ mm`). |
+| **③ 十八區實時地圖 (18 Districts Live Map)** | Shows `⚠` header chip; press `OK` to switch from temperature to live 60-minute district rainfall (`mm`) with 3-tier severity badges (`10+` / `30+` / `70+ mm`). |
 | **④ 大雨及雷暴區域資訊** | Highlights 4 dedicated status chips (**暴雨警告**, **雷暴警告**, **北區水浸**, **局部大雨**), renders the HK regional rainfall & lightning (`⚡`) map, top-5 rainfall districts bar chart, and full `warningInfo` + `swt` bulletins (`OK` toggle). |
-| **⑤ 日出日落 (Sunrise & Sunset)** | Retains the global `⚠` header chip above the 24-hour solar arc; active severe warnings automatically bypass overnight quiet mode and force 5-minute polling. |
+| **⑤ 風暴路徑圖 (Storm Track Map)** | Plots the official HKO tropical cyclone past, current, and 5-day forecast track on the Western Pacific & South China Sea map with Hong Kong `400 km` & `800 km` alert rings, center wind speed, distance/bearing, and Closest Point of Approach (`CPA`); press `OK` for the full TC bulletin and HKT forecast coordinate table (or the 5-tier HKO TC Signal Reference during calm season). |
+| **⑥ 天文及潮位 (Astronomy & Tides)** | Retains the global `⚠` header chip above the 24-hour tide curve, Sun/Moon rise & set times, and 7-station real-time gauges, displaying live storm-surge delta (`實測 − 天文預測`) during typhoons or monsoons. |
 
 | Typhoon No. 8 NE + Black Rainstorm (Page ①) | Red Rainstorm + Flood + Thunder (Page ①) | Heavy Rain & Thunder Map (Page ④) |
 | :---: | :---: | :---: |
@@ -76,3 +77,4 @@ All endpoints are fetched over HTTPS (dynamically using `lang=tc` or `lang=en` b
 - `https://data.weather.gov.hk/weatherAPI/opendata/weather.php?dataType=rhrread&lang=tc|en`
 - `https://data.weather.gov.hk/weatherAPI/opendata/weather.php?dataType=flw&lang=tc|en`
 - `https://data.weather.gov.hk/weatherAPI/opendata/weather.php?dataType=fnd&lang=tc|en`
+- `https://www.weather.gov.hk/wxinfo/currwx/tc_list.xml` & `https://www.weather.gov.hk/wxinfo/currwx/hko_tctrack_{id}.xml` (Official HKO Tropical Cyclone track XML)

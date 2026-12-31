@@ -8,6 +8,7 @@
 
 constexpr int kHkDistrictCount = 18;
 constexpr int kHkForecastDays = 9;
+constexpr int kHkTideStationCount = 7;
 
 enum class HkLanguage : uint8_t {
     kTc = 0,  // 繁體中文 (HKO lang=tc)
@@ -17,10 +18,11 @@ enum class HkLanguage : uint8_t {
 enum class HkPage : uint8_t {
     kLocalWeather = 0,     // ① 本區天氣
     kNineDayForecast = 1,  // ② 九天預報
-    kDistrictMap = 2,      // ③ 十八區溫度
+    kDistrictMap = 2,      // ③ 十八區實時地圖
     kHeavyRainThunder = 3, // ④ 大雨及雷暴區域資訊
-    kSunTimes = 4,         // ⑤ 日出日落
-    kCount = 5,
+    kStormTrack = 4,       // ⑤ 風暴路徑圖
+    kAstroTide = 5,        // ⑥ 天文及潮位
+    kCount = 6,
 };
 
 inline HkPage NextHkPage(HkPage page) {
@@ -139,6 +141,62 @@ struct HkSunDay {
     float solar_decl_rad = 0.0f;    // Solar declination (radians) for 24h curve
 };
 
+struct HkTideExtreme {
+    bool valid = false;
+    bool is_high = false;     // true = High Tide (高潮), false = Low Tide (低潮)
+    int time_min = 0;         // Minutes since 00:00 HKT [0..1439]
+    std::string time_hhmm;    // "01:43"
+    float height_m = 0.0f;    // Metres above Chart Datum (mCD)
+};
+
+struct HkLiveTideReading {
+    bool valid = false;
+    bool maintenance = false;  // true if HKO reports "-------"
+    std::string date_iso;      // "2026-12-31"
+    std::string time_hhmm;     // "01:40"
+    float height_m = 0.0f;     // Real-time measured sea level (mCD)
+};
+
+struct HkMoonDay {
+    bool valid = false;
+    bool from_hko_api = false;  // true = HKO Open Data MRS
+    int year = 0;
+    int month = 0;
+    int day = 0;
+    std::string date_iso;       // "2026-12-31"
+
+    std::string moonrise_hhmm;  // "00:12" or "" (no moonrise today)
+    std::string transit_hhmm;   // "05:35" or ""
+    std::string moonset_hhmm;   // "11:40" or ""
+
+    float phase_01 = 0.0f;         // 0.0=New, 0.25=First Qtr, 0.5=Full, 0.75=Last Qtr
+    int illumination_pct = 0;      // 0..100%
+    float lunar_age_days = 0.0f;   // 0.0..29.53 days
+    uint8_t phase_index = 0;       // 0..7 (8 classic lunar phases)
+    uint8_t tide_regime = 1;       // 0=Neap(小潮), 1=Moderate(中潮), 2=Spring(大潮)
+};
+
+struct HkAstroTideData {
+    int station_index = 0;           // Index in kHkTideStations (0 = QUB 鰂魚涌)
+    std::string station_code = "QUB";
+    int tide_year = 0;
+    int tide_month = 0;
+    int tide_day = 0;
+
+    bool has_hlt = false;
+    int extreme_count = 0;
+    std::array<HkTideExtreme, 4> extremes = {};
+
+    bool has_hhot = false;
+    std::array<float, 24> hourly_m = {};  // 01:00..24:00 HKT astronomical heights (mCD)
+
+    bool has_live_tides = false;
+    std::string live_update_time;         // "01:40"
+    std::array<HkLiveTideReading, kHkTideStationCount> live_stations = {};
+
+    HkMoonDay moon_today;
+};
+
 struct HkWeatherData {
     bool has_rhrread = false;
     bool has_flw = false;
@@ -195,9 +253,48 @@ struct HkWeatherData {
     int peak_rain_district = -1;
     int peak_rain_mm = 0;
 
-    // Daily Sunrise, Transit & Sunset (Page 5: HKO Open Data SRS + NOAA HK fallback)
+    // Daily Sunrise, Transit & Sunset (HKO Open Data SRS + NOAA HK fallback, shown on Page 6)
     HkSunDay sun_today;
     HkSunDay sun_tomorrow;
+
+    // Tropical Cyclone Track (Page 5: HKO tc_list.xml + hko_tctrack_{id}.xml)
+    struct TcPoint {
+        float lat = 0.0f;           // Degrees North (positive N)
+        float lon = 0.0f;           // Degrees East (positive E)
+        bool is_key_fix = false;    // True when <Time> is provided (not an interpolated curve point)
+        uint8_t intensity = 0;      // 0=Unknown, 1=LPA, 2=TD, 3=TS, 4=STS, 5=TY, 6=ST, 7=SuperT, 8=EL
+        int wind_kmh = 0;           // Max sustained wind near center (km/h)
+        std::string time_hkt_short; // "10/30 14:00" (HKT)
+        std::string day_label;      // "30日" / "30"
+    };
+
+    struct TcStorm {
+        bool valid = false;
+        std::string id;             // 4-digit HKO TCID e.g. "1829"
+        std::string tc_name;        // Traditional Chinese name e.g. "玉兔"
+        std::string en_name;        // English name e.g. "YUTU"
+        std::string bulletin_time;  // "10/30 01:00" HKT
+
+        TcPoint current;
+        std::vector<TcPoint> past;
+        std::vector<TcPoint> forecast;
+
+        int dist_hk_km = 0;         // Current Haversine distance from Hong Kong (km)
+        float bearing_from_hk_deg = 0.0f;  // Azimuth from HK to storm center (0=N, 90=E, 180=S, 270=W)
+        int cpa_km = 0;             // Closest forecast approach distance to Hong Kong (km)
+        std::string cpa_time_hkt;   // HKT time of closest forecast approach
+    };
+
+    struct TcTrackData {
+        bool checked = false;       // True once tc_list.xml has been fetched at least once
+        std::string check_time;     // HKT "HH:MM" of latest tc_list.xml check
+        std::vector<TcStorm> storms;  // Sorted by proximity to Hong Kong (closest first)
+    };
+
+    TcTrackData tc_track;
+
+    // Astronomy & Tides (Page 6: HKO HLT, HHOT, MRS, real-time ALL_en.csv + Meeus Moon)
+    HkAstroTideData astro_tide;
 
     std::string last_error;
 };
