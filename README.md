@@ -12,7 +12,8 @@ ESP-IDF 5.4+ firmware for the monochrome **ZECTRIX NOTE 4 Developer Kit (PCB v1.
 
 ## Pre-Built Firmware & Local Documentation
 
-- **Latest GitHub Release:** [`v2.0.0`](https://github.com/Jacksjoke/zectrix-note4-hk-weather/releases/tag/v2.0.0) (pre-built `.bin` + `SHA256SUMS.txt` download)
+- **Latest GitHub Release:** [`v2.0.0`](https://github.com/Jacksjoke/zectrix-note4-hk-weather/releases/tag/v2.0.0) (pre-built `.bin`, `SHA256SUMS.txt` & Full-HD Demo Video)
+- **Full-HD Hardware Feature Demo Video (`1080p`, 68 s):** [`docs/zectrix-note4-hk-weather-demo.mp4`](docs/zectrix-note4-hk-weather-demo.mp4) · [Direct Download (`v2.0.0` Release)](https://github.com/Jacksjoke/zectrix-note4-hk-weather/releases/download/v2.0.0/zectrix-note4-hk-weather-demo.mp4)
 - **Ready-to-Flash Merged Firmware (`0x0`, `v2.0.0`):** [`release/zectrix-note4-hk-weather-merged.bin`](release/zectrix-note4-hk-weather-merged.bin) (`2,044,288` bytes, verified via [`release/SHA256SUMS.txt`](release/SHA256SUMS.txt))
 - **Architecture & Visual Walkthrough:** [`docs/WALKTHROUGH.md`](docs/WALKTHROUGH.md)
 - **HKO 21 Warning Signals Guide:** [`docs/HKO_WARNING_SIGNALS.md`](docs/HKO_WARNING_SIGNALS.md)

@@ -895,8 +895,8 @@ esp_err_t WifiPortalManager::HandleRootGet(httpd_req_t* req) {
     }
 
     html += "</select><label for='cyc_sec'>";
-    html += en ? "Idle Auto-Switch 5 Pages (When No Manual Control)"
-               : "無人操作自動輪播五頁（①→②→③→④→⑤）";
+    html += en ? "Idle Auto-Switch 6 Pages (When No Manual Control)"
+               : "無人操作自動輪播六頁（①→②→③→④→⑤→⑥）";
     html += "</label><select id='cyc_sec' name='cyc_sec'>";
     static constexpr uint16_t kCycPresets[5] = {30, 60, 120, 300, 0};
     bool matched_cyc = false;

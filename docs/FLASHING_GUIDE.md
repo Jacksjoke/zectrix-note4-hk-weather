@@ -13,8 +13,8 @@
 
 | File | Source | Flash Offset | Size | SHA-256 |
 | :--- | :--- | :---: | ---: | :--- |
-| `release/zectrix-note4-hk-weather-merged.bin` | Tracked in Git (`v2.0.0`) | **`0x0`** | `2,044,288` B (1.95 MiB) | `535d1d7a1db331735022bee2b72a3436e0c962fdf88e323396607288a16e52ff` |
-| `build/zectrix_hk_weather.bin` | Generated locally via `idf.py build` | `0x10000` | `1,978,752` B (1.89 MiB) | `f1909650dd60e5a508354ea09c0d0c6dd6877edd7cbcffe9117120877e4c82d6` |
+| `release/zectrix-note4-hk-weather-merged.bin` | Tracked in Git (`v2.0.0`) | **`0x0`** | `2,044,288` B (1.95 MiB) | `13f81b78742c91620c6e36b996823214058ea4b2b18ebc6983b8811537dee0f8` |
+| `build/zectrix_hk_weather.bin` | Generated locally via `idf.py build` | `0x10000` | `1,978,752` B (1.89 MiB) | `fff0aee1e7782024184fbac7068881cb3c7b38134bc9f32db0d750638071780e` |
 | `build/bootloader/bootloader.bin` | Generated locally via `idf.py build` | `0x0` | `21,088` B (20.6 KiB) | `9475145b92ff944ac362254833fef6c44fc08afc4d2a291ab1a892fb7d5a5680` |
 | `build/partition_table/partition-table.bin` | Generated locally via `idf.py build` | `0x8000` | `3,072` B (3.0 KiB) | `1edad21a69d0791cb6fe8a4f47ea7c64cfd302031f8db2c9f68cdc9568ca124c` |
 
